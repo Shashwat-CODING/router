@@ -1,32 +1,52 @@
 import { useState } from 'react';
 import {
-  ChevronDown,
-  ChevronUp,
-  Droplets,
-  Fan,
-  Hand,
-  Lightbulb,
-  LightbulbOff,
-  Maximize2,
-  Music,
-  Radio,
-  RefreshCw,
-  RotateCcw,
-  Server,
-  SlidersHorizontal,
-  Volume2,
-  VolumeX,
-  X,
-  Zap,
-} from 'lucide-react';
-import {
   AudioChannelConfig,
+  CameraMode,
   CameraPreset,
+  DbClusterSummary,
+  DbShardNodeState,
   HandTrackingStatus,
   RouterSummary,
   ServerNodeState,
   SimControlState,
 } from '../types/router';
+import { cn } from '../lib/utils';
+import { AnimatedCounter } from './ui/animated-counter';
+import { Badge } from './ui/badge';
+import { Button } from './ui/button';
+import {
+  ChevronDownFill,
+  ChevronUpFill,
+  CloseFill,
+  CrosshairFill,
+  DropletsFill,
+  FanFill,
+  HandFill,
+  HardDriveFill,
+  LightbulbOffFill,
+  LightbulbOnFill,
+  MaximizeFill,
+  MusicFill,
+  OrbitFill,
+  RadioFill,
+  RefreshFill,
+  RotateCcwFill,
+  ServerFill,
+  SlidersFill,
+  SwitchboardFill,
+  VolumeOffFill,
+  VolumeOnFill,
+  ZapFill,
+} from './ui/filled-icons';
+import { Kbd } from './ui/kbd';
+import { Progress } from './ui/progress';
+import { ScrollArea } from './ui/scroll-area';
+import { Separator } from './ui/separator';
+import { Switch } from './ui/switch';
+import { Tabs, TabsList, TabsPanel, TabsTab } from './ui/tabs';
+import { Toggle } from './ui/toggle';
+import { ToggleGroup, ToggleGroupItem } from './ui/toggle-group';
+import { Tooltip, TooltipPopup, TooltipTrigger } from './ui/tooltip';
 
 type DockTab = 'view' | 'nodes' | 'audio';
 
@@ -34,47 +54,104 @@ interface BottomControlDockProps {
   controls: SimControlState;
   nodes: ServerNodeState[];
   summary: RouterSummary;
+  dbSummary?: DbClusterSummary;
+  dbShards?: DbShardNodeState[];
   selectedId: string | null;
   collapsed: boolean;
   handStatus: HandTrackingStatus;
+  pointerLocked: boolean;
+  showJoystick: boolean;
   onToggleCollapse: () => void;
   onToggleHandControl: () => void;
   onToggleRoomLights: () => void;
+  onToggleFanRgb: () => void;
   onFocusSwitchboard: () => void;
   onResetView: () => void;
   onReconnect: () => void;
   onToggleAutoOrbit: () => void;
   onToggleSound: () => void;
   onToggleAudioChannel: (key: keyof AudioChannelConfig) => void;
+  onSelectCameraMode: (mode: CameraMode) => void;
+  onTogglePointerLock: () => void;
+  onToggleJoystick: () => void;
+  onOpenHelp: () => void;
   onSelectCameraPreset: (preset: CameraPreset) => void;
   onSelectEntity: (id: string | null) => void;
   onFocusEntity: (id: string) => void;
   onOpenScreen: (id: string) => void;
 }
 
-const CAMERA_PRESETS: Array<{ id: CameraPreset; label: string }> = [
-  { id: 'orbital', label: 'Room' },
-  { id: 'core', label: 'Server' },
-  { id: 'tactical', label: 'Overview' },
-  { id: 'low-angle', label: 'Roof' },
+const CAMERA_PRESETS: Array<{ id: CameraPreset; label: string; keyHint: string }> = [
+  { id: 'orbital', label: 'Room', keyHint: '1' },
+  { id: 'core', label: 'Server', keyHint: '2' },
+  { id: 'tactical', label: 'Overview', keyHint: '3' },
+  { id: 'low-angle', label: 'Roof', keyHint: '4' },
+  { id: 'db-vault', label: 'DB Vault', keyHint: '5' },
 ];
+
+const AUDIO_CHANNELS = [
+  {
+    key: 'beeps',
+    label: 'Buzzer',
+    icon: RadioFill,
+    activeTone: 'bg-sky-400/20 text-sky-200',
+    iconActive: 'text-sky-400',
+  },
+  {
+    key: 'fans',
+    label: 'Fans',
+    icon: FanFill,
+    activeTone: 'bg-emerald-400/18 text-emerald-200',
+    iconActive: 'text-emerald-400',
+  },
+  {
+    key: 'pipes',
+    label: 'Pipes',
+    icon: DropletsFill,
+    activeTone: 'bg-cyan-400/18 text-cyan-200',
+    iconActive: 'text-cyan-400',
+  },
+  {
+    key: 'sfx',
+    label: 'Switches',
+    icon: ZapFill,
+    activeTone: 'bg-amber-400/18 text-amber-200',
+    iconActive: 'text-amber-400',
+  },
+  {
+    key: 'music',
+    label: 'Ambient',
+    icon: MusicFill,
+    activeTone: 'bg-white/16 text-white',
+    iconActive: 'text-white',
+  },
+] as const;
 
 export function BottomControlDock({
   controls,
   nodes,
   summary,
+  dbSummary,
+  dbShards,
   selectedId,
   collapsed,
   handStatus,
+  pointerLocked,
+  showJoystick,
   onToggleCollapse,
   onToggleHandControl,
   onToggleRoomLights,
+  onToggleFanRgb,
   onFocusSwitchboard,
   onResetView,
   onReconnect,
   onToggleAutoOrbit,
   onToggleSound,
   onToggleAudioChannel,
+  onSelectCameraMode,
+  onTogglePointerLock,
+  onToggleJoystick,
+  onOpenHelp,
   onSelectCameraPreset,
   onSelectEntity,
   onFocusEntity,
@@ -82,325 +159,590 @@ export function BottomControlDock({
 }: BottomControlDockProps) {
   const [activeTab, setActiveTab] = useState<DockTab>('view');
 
+  const isRouterSelected = selectedId === 'router';
+  const isDbClusterSelected = selectedId === 'db-cluster';
+  const selectedDbShard =
+    selectedId && selectedId.startsWith('db-exa-')
+      ? dbShards?.find((s) => s.id === selectedId) ?? null
+      : null;
   const selectedNode =
-    selectedId && selectedId !== 'router'
+    selectedId && !isRouterSelected && !isDbClusterSelected && !selectedDbShard
       ? nodes.find((n) => n.id === selectedId) ?? null
       : null;
-  const isRouterSelected = selectedId === 'router';
   const handActive = handStatus === 'active' || handStatus === 'initializing';
   const isDisconnected = summary.connectionStatus !== 'live';
 
   return (
     <div
       data-hand-ui="true"
-      className={`fixed bottom-3 left-1/2 -translate-x-1/2 z-20 pointer-events-none flex flex-col items-center transition-all duration-200 ${
-        handActive ? 'w-[min(640px,calc(92vw-220px))]' : 'w-[min(680px,92vw)]'
-      }`}
+      className={cn(
+        'fixed bottom-3 left-1/2 z-20 flex -translate-x-1/2 flex-col items-center pointer-events-none transition-[width] duration-200 ease-[cubic-bezier(0.16,1,0.3,1)]',
+        handActive ? 'w-[min(660px,calc(92vw-228px))]' : 'w-[min(700px,92vw)]'
+      )}
     >
-      {/* Minimal Collapse / Expand Handle */}
-      <button
-        type="button"
-        onClick={onToggleCollapse}
-        aria-expanded={!collapsed}
-        className="pointer-events-auto mb-1 inline-flex items-center gap-1 px-2.5 py-0.5 rounded bg-slate-950/65 backdrop-blur-md border border-white/10 text-[10.5px] font-medium text-slate-300 hover:text-white hover:border-white/25 transition-colors cursor-pointer whitespace-nowrap"
-      >
-        {collapsed ? (
-          <>
-            <ChevronUp className="w-3 h-3 text-sky-400" aria-hidden="true" />
-            <span>Controls</span>
-          </>
-        ) : (
-          <>
-            <ChevronDown className="w-3 h-3 text-sky-400" aria-hidden="true" />
-            <span>Hide</span>
-          </>
-        )}
-      </button>
+      {/* Filled Dock Collapse / Expand Handle */}
+      <Tooltip>
+        <TooltipTrigger
+          render={
+            <Button
+              variant="secondary"
+              size="xs"
+              onClick={onToggleCollapse}
+              aria-expanded={!collapsed}
+              className="pointer-events-auto mb-1.5 h-6 rounded-md bg-popover/82 px-2.5 text-[10.5px] text-foreground/90 shadow-lg backdrop-blur-xl hover:bg-popover"
+            />
+          }
+        >
+          {collapsed ? (
+            <>
+              <ChevronUpFill className="size-3 text-sky-400" />
+              <span>Controls</span>
+            </>
+          ) : (
+            <>
+              <ChevronDownFill className="size-3 text-sky-400" />
+              <span>Hide</span>
+            </>
+          )}
+        </TooltipTrigger>
+        <TooltipPopup side="top">
+          <span>{collapsed ? 'Show control board' : 'Hide control board'}</span>
+          <Kbd>H</Kbd>
+        </TooltipPopup>
+      </Tooltip>
 
-      {/* Sleek Compact Frosted-Glass Control Bar */}
+      {/* Main Dark Translucent Glass coss Control Board */}
       <div
-        className={`w-full pointer-events-auto rounded-lg bg-slate-950/68 backdrop-blur-md border border-white/10 shadow-2xl transition-transform duration-200 ease-out overflow-hidden ${
+        className={cn(
+          'relative w-full overflow-hidden rounded-xl border border-white/10 bg-popover/74 text-popover-foreground shadow-2xl backdrop-blur-xl transition-[transform,opacity] duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] before:pointer-events-none before:absolute before:inset-0 before:rounded-[calc(var(--radius-xl)-1px)] before:shadow-[inset_0_1px_rgba(255,255,255,0.08)]',
           collapsed
-            ? 'translate-y-[120%] opacity-0 pointer-events-none h-0 border-0'
-            : 'translate-y-0 opacity-100'
-        }`}
+            ? 'pointer-events-none h-0 translate-y-[120%] border-0 opacity-0'
+            : 'pointer-events-auto translate-y-0 opacity-100'
+        )}
       >
-        {/* Contextual Selected Server Bar (Only shown when a server is selected) */}
-        {(selectedNode || isRouterSelected) && (
-          <div className="px-3 py-1.5 bg-white/[0.04] border-b border-white/10 flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2.5 min-w-0 text-xs">
-              <span className="font-display font-semibold text-white truncate">
+        {/* Contextual Selected Server / DB Monolith Bar */}
+        {(selectedNode || isRouterSelected || isDbClusterSelected || selectedDbShard) && (
+          <div className="flex items-center justify-between gap-2 border-b border-white/8 bg-white/[0.04] px-3 py-1.5">
+            <div className="flex min-w-0 items-center gap-2.5 text-xs">
+              {isDbClusterSelected || selectedDbShard ? (
+                <HardDriveFill className="size-3.5 text-cyan-400" />
+              ) : (
+                <ServerFill className="size-3.5 text-sky-400" />
+              )}
+              <span className="truncate font-heading font-semibold text-foreground">
                 {isRouterSelected
                   ? 'Swarm Main Router'
-                  : `${selectedNode?.code} · ${selectedNode?.name}`}
+                  : isDbClusterSelected
+                    ? 'Exascale DB Vault'
+                    : selectedDbShard
+                      ? `${selectedDbShard.code} · ${selectedDbShard.name}`
+                      : `${selectedNode?.code} · ${selectedNode?.name}`}
               </span>
-              <span className="font-mono text-[11px] tabular-nums text-slate-300 truncate">
-                {isRouterSelected
-                  ? `Load ${summary.coreLoad}% · ${summary.requests1m}/1m · Q:${summary.totalInQueue}`
-                  : selectedNode
-                    ? `${selectedNode.online ? `${Math.round(selectedNode.load)}%` : 'DOWN'} · Q:${selectedNode.inQueue} · ${selectedNode.idSharePct.toFixed(1)}%`
-                    : ''}
+              <span className="truncate font-mono text-[11px] tabular-nums text-muted-foreground">
+                {isRouterSelected ? (
+                  <>
+                    Load <AnimatedCounter value={summary.coreLoad} suffix="%" /> ·{' '}
+                    <AnimatedCounter value={summary.requests1m} suffix="/1m" /> · Q:
+                    <AnimatedCounter value={summary.totalInQueue} />
+                  </>
+                ) : isDbClusterSelected && dbSummary ? (
+                  <>
+                    <AnimatedCounter value={dbSummary.qps} suffix=" QPS" /> · P99{' '}
+                    <AnimatedCounter value={dbSummary.p99LatencyMs} decimals={1} suffix="ms" /> ·{' '}
+                    <AnimatedCounter value={dbSummary.coolantTempC} decimals={1} suffix="°C" />
+                  </>
+                ) : selectedDbShard ? (
+                  <>
+                    CPU <AnimatedCounter value={Math.round(selectedDbShard.cpuLoad)} suffix="%" /> ·{' '}
+                    <AnimatedCounter value={selectedDbShard.iops} suffix=" IOPS" /> ·{' '}
+                    <AnimatedCounter value={selectedDbShard.tempC} decimals={1} suffix="°C" />
+                  </>
+                ) : selectedNode ? (
+                  <>
+                    {selectedNode.online ? (
+                      <AnimatedCounter value={Math.round(selectedNode.load)} suffix="%" />
+                    ) : (
+                      'DOWN'
+                    )}{' '}
+                    · Q:
+                    <AnimatedCounter value={selectedNode.inQueue} /> ·{' '}
+                    <AnimatedCounter value={selectedNode.idSharePct} decimals={1} suffix="%" />
+                  </>
+                ) : (
+                  ''
+                )}
               </span>
             </div>
-            <div className="flex items-center gap-1.5 shrink-0">
-              <button
-                type="button"
-                onClick={() => onOpenScreen(isRouterSelected ? 'router' : selectedNode!.id)}
-                className="inline-flex items-center gap-1 px-2 py-1 rounded bg-sky-500/20 border border-sky-400/45 hover:bg-sky-500/30 text-[11px] font-medium text-sky-100 transition-colors cursor-pointer whitespace-nowrap"
+            <div className="flex shrink-0 items-center gap-1.5">
+              <Button
+                variant="info"
+                size="xs"
+                onClick={() =>
+                  onOpenScreen(
+                    isRouterSelected
+                      ? 'router'
+                      : isDbClusterSelected
+                        ? 'db-cluster'
+                        : selectedDbShard
+                          ? selectedDbShard.id
+                          : selectedNode!.id
+                  )
+                }
               >
-                <Maximize2 className="w-3 h-3 text-sky-300" aria-hidden="true" />
+                <MaximizeFill className="size-3" />
                 <span>Full Screen</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => onSelectEntity(null)}
-                aria-label="Clear selection"
-                className="p-1 rounded text-slate-400 hover:text-white hover:bg-white/10 transition-colors cursor-pointer"
-              >
-                <X className="w-3.5 h-3.5" />
-              </button>
+              </Button>
+              <Tooltip>
+                <TooltipTrigger
+                  render={
+                    <Button
+                      variant="secondary"
+                      size="icon-xs"
+                      onClick={() => onSelectEntity(null)}
+                      aria-label="Clear selection"
+                    />
+                  }
+                >
+                  <CloseFill className="size-3" />
+                </TooltipTrigger>
+                <TooltipPopup side="top">
+                  <span>Clear selection</span>
+                  <Kbd>ESC</Kbd>
+                </TooltipPopup>
+              </Tooltip>
             </div>
           </div>
         )}
 
-        {/* Clean Single-Row Header: 3 Tabs + Core Actions */}
-        <div className="px-2.5 py-1.5 border-b border-white/10 flex items-center justify-between gap-2">
-          <div className="flex items-center gap-1" role="tablist" aria-label="Control sections">
-            <button
-              type="button"
-              role="tab"
-              aria-selected={activeTab === 'view'}
-              onClick={() => setActiveTab('view')}
-              className={`inline-flex items-center gap-1 px-2.5 py-1 rounded text-[11px] font-medium transition-colors whitespace-nowrap cursor-pointer ${
-                activeTab === 'view'
-                  ? 'bg-white/12 text-white border border-white/20'
-                  : 'text-slate-400 hover:text-slate-100 border border-transparent'
-              }`}
-            >
-              <SlidersHorizontal className="w-3 h-3" aria-hidden="true" />
-              <span>View</span>
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={activeTab === 'nodes'}
-              onClick={() => setActiveTab('nodes')}
-              className={`inline-flex items-center gap-1 px-2.5 py-1 rounded text-[11px] font-medium transition-colors whitespace-nowrap cursor-pointer ${
-                activeTab === 'nodes'
-                  ? 'bg-white/12 text-white border border-white/20'
-                  : 'text-slate-400 hover:text-slate-100 border border-transparent'
-              }`}
-            >
-              <Server className="w-3 h-3" aria-hidden="true" />
-              <span>Nodes ({summary.onlineNodes}/{summary.totalNodes})</span>
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={activeTab === 'audio'}
-              onClick={() => setActiveTab('audio')}
-              className={`inline-flex items-center gap-1 px-2.5 py-1 rounded text-[11px] font-medium transition-colors whitespace-nowrap cursor-pointer ${
-                activeTab === 'audio'
-                  ? 'bg-white/12 text-white border border-white/20'
-                  : 'text-slate-400 hover:text-slate-100 border border-transparent'
-              }`}
-            >
-              <Volume2 className="w-3 h-3" aria-hidden="true" />
-              <span>Audio</span>
-            </button>
+        <Tabs
+          value={activeTab}
+          onValueChange={(next) => {
+            if (next === 'view' || next === 'nodes' || next === 'audio') {
+              setActiveTab(next);
+            }
+          }}
+        >
+          {/* Single-Row Header: Animated Filled coss Tabs + Solid Quick Controls */}
+          <div className="flex items-center justify-between gap-2 border-b border-white/8 px-2.5 py-1.5">
+            <TabsList aria-label="Control sections">
+              <TabsTab value="view">
+                <SlidersFill className="size-3" />
+                <span>View</span>
+              </TabsTab>
+              <TabsTab value="nodes">
+                <ServerFill className="size-3" />
+                <span className="tabular-nums">
+                  Nodes ({summary.onlineNodes}/{summary.totalNodes})
+                </span>
+              </TabsTab>
+              <TabsTab value="audio">
+                <VolumeOnFill className="size-3" />
+                <span>Audio</span>
+              </TabsTab>
+            </TabsList>
+
+            {/* Solid Filled Quick Action Toolbar */}
+            <div className="flex shrink-0 items-center gap-1.5">
+              <Tooltip>
+                <TooltipTrigger
+                  render={
+                    <Button
+                      variant="secondary"
+                      size="xs"
+                      onClick={onToggleFanRgb}
+                      aria-label="Toggle Fan RGB lighting"
+                      aria-pressed={controls.fanRgbOn}
+                      className={cn(
+                        controls.fanRgbOn &&
+                          'bg-gradient-to-r from-cyan-400 via-fuchsia-400 to-amber-300 font-semibold text-slate-950 shadow-sm hover:brightness-110'
+                      )}
+                    />
+                  }
+                >
+                  <FanFill
+                    className={cn(
+                      'size-3',
+                      controls.fanRgbOn && 'animate-[spin_3s_linear_infinite]'
+                    )}
+                  />
+                  <span>{controls.fanRgbOn ? 'Fan RGB On' : 'Fan RGB Off'}</span>
+                </TooltipTrigger>
+                <TooltipPopup side="top">
+                  <span>
+                    {controls.fanRgbOn ? 'Turn off fan RGB lights' : 'Turn on fan RGB lights'}
+                  </span>
+                  <Kbd>G</Kbd>
+                </TooltipPopup>
+              </Tooltip>
+
+              <Tooltip>
+                <TooltipTrigger
+                  render={
+                    <Button
+                      variant={controls.roomLightsOn ? 'warning' : 'secondary'}
+                      size="xs"
+                      onClick={onToggleRoomLights}
+                      aria-pressed={controls.roomLightsOn}
+                    />
+                  }
+                >
+                  {controls.roomLightsOn ? (
+                    <LightbulbOnFill className="size-3" />
+                  ) : (
+                    <LightbulbOffFill className="size-3" />
+                  )}
+                  <span>Lights</span>
+                </TooltipTrigger>
+                <TooltipPopup side="top">
+                  <span>Toggle room lights</span>
+                  <Kbd>L</Kbd>
+                </TooltipPopup>
+              </Tooltip>
+
+              <Tooltip>
+                <TooltipTrigger
+                  render={
+                    <Button
+                      variant={handActive ? 'info' : 'secondary'}
+                      size="xs"
+                      onClick={onToggleHandControl}
+                      aria-pressed={handActive}
+                    />
+                  }
+                >
+                  <HandFill className="size-3" />
+                  <span>
+                    {handStatus === 'initializing'
+                      ? 'Cam...'
+                      : handStatus === 'active'
+                        ? 'Hands On'
+                        : 'Hands'}
+                  </span>
+                </TooltipTrigger>
+                <TooltipPopup side="top">
+                  <span>Toggle webcam hand gestures</span>
+                </TooltipPopup>
+              </Tooltip>
+
+              <Tooltip>
+                <TooltipTrigger
+                  render={
+                    <Button
+                      variant={controls.soundEnabled ? 'success' : 'secondary'}
+                      size="icon-xs"
+                      onClick={onToggleSound}
+                      aria-label="Toggle room audio"
+                      aria-pressed={controls.soundEnabled}
+                    />
+                  }
+                >
+                  {controls.soundEnabled ? (
+                    <VolumeOnFill className="size-3.5" />
+                  ) : (
+                    <VolumeOffFill className="size-3.5" />
+                  )}
+                </TooltipTrigger>
+                <TooltipPopup side="top">
+                  <span>{controls.soundEnabled ? 'Mute room audio' : 'Enable room audio'}</span>
+                </TooltipPopup>
+              </Tooltip>
+
+              <Tooltip>
+                <TooltipTrigger
+                  render={
+                    <Button
+                      variant="secondary"
+                      size="xs"
+                      onClick={onResetView}
+                    />
+                  }
+                >
+                  <RotateCcwFill className="size-3" />
+                  <span>Reset</span>
+                </TooltipTrigger>
+                <TooltipPopup side="top">
+                  <span>Reset camera &amp; view</span>
+                  <Kbd>R</Kbd>
+                </TooltipPopup>
+              </Tooltip>
+
+              <Tooltip>
+                <TooltipTrigger
+                  render={
+                    <Button
+                      variant="secondary"
+                      size="icon-xs"
+                      onClick={onOpenHelp}
+                      aria-label="Show PC and Mobile controls"
+                    />
+                  }
+                >
+                  <span className="font-mono text-[11px] font-bold leading-none">?</span>
+                </TooltipTrigger>
+                <TooltipPopup side="top">
+                  <span>PC &amp; Mobile controls</span>
+                  <Kbd>?</Kbd>
+                </TooltipPopup>
+              </Tooltip>
+            </div>
           </div>
 
-          {/* Essential Quick Controls */}
-          <div className="flex items-center gap-1 shrink-0">
-            <button
-              type="button"
-              onClick={onToggleRoomLights}
-              title="Toggle Room Lights (L)"
-              className={`inline-flex items-center gap-1 px-2 py-1 rounded text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap border ${
-                controls.roomLightsOn
-                  ? 'bg-amber-400/18 text-amber-200 border-amber-400/40 hover:bg-amber-400/25'
-                  : 'bg-white/5 text-slate-400 border-white/10 hover:text-white'
-              }`}
-            >
-              {controls.roomLightsOn ? (
-                <Lightbulb className="w-3 h-3" aria-hidden="true" />
-              ) : (
-                <LightbulbOff className="w-3 h-3" aria-hidden="true" />
-              )}
-              <span>Lights</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={onToggleHandControl}
-              title="Toggle Webcam Hand Gestures"
-              className={`inline-flex items-center gap-1 px-2 py-1 rounded text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap border ${
-                handActive
-                  ? 'bg-sky-500/25 text-sky-200 border-sky-400/50 hover:bg-sky-500/35'
-                  : 'bg-white/5 text-slate-300 border-white/10 hover:text-white hover:border-white/25'
-              }`}
-            >
-              <Hand className="w-3 h-3" aria-hidden="true" />
-              <span>
-                {handStatus === 'initializing'
-                  ? 'Cam...'
-                  : handStatus === 'active'
-                    ? 'Hands On'
-                    : 'Hands'}
-              </span>
-            </button>
-
-            <button
-              type="button"
-              onClick={onToggleSound}
-              title="Toggle Room Audio"
-              aria-label="Toggle room audio"
-              className={`p-1.5 rounded border transition-colors cursor-pointer ${
-                controls.soundEnabled
-                  ? 'bg-emerald-500/15 border-emerald-400/40 text-emerald-300'
-                  : 'bg-white/5 border-white/10 text-slate-400 hover:text-white'
-              }`}
-            >
-              {controls.soundEnabled ? (
-                <Volume2 className="w-3.5 h-3.5" aria-hidden="true" />
-              ) : (
-                <VolumeX className="w-3.5 h-3.5" aria-hidden="true" />
-              )}
-            </button>
-
-            <button
-              type="button"
-              onClick={onResetView}
-              title="Reset camera position, zoom, and view (R)"
-              className="inline-flex items-center gap-1 px-2 py-1 rounded text-[11px] font-medium bg-white/8 text-slate-200 border border-white/15 hover:bg-white/15 hover:text-white transition-colors cursor-pointer whitespace-nowrap"
-            >
-              <RotateCcw className="w-3 h-3" aria-hidden="true" />
-              <span>Reset</span>
-            </button>
-          </div>
-        </div>
-
-        {/* Tab Body */}
-        <div className="px-3 py-2">
-          {activeTab === 'view' && (
-            <div className="flex flex-col gap-2">
-              {/* Compact Camera Presets + Orbit */}
+          {/* Tab 1: View & Camera Presets */}
+          <TabsPanel value="view" className="px-3 py-2.5">
+            <div className="flex flex-col gap-2.5">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex items-center gap-1 p-0.5 rounded bg-black/40 border border-white/10">
-                  {CAMERA_PRESETS.map((cam) => (
-                    <button
-                      key={cam.id}
-                      type="button"
-                      onClick={() => onSelectCameraPreset(cam.id)}
-                      className={`px-2.5 py-1 rounded text-[11px] font-medium transition-colors whitespace-nowrap cursor-pointer ${
-                        controls.cameraPreset === cam.id
-                          ? 'bg-white/15 text-white'
-                          : 'text-slate-400 hover:text-slate-100'
-                      }`}
-                    >
-                      {cam.label}
-                    </button>
-                  ))}
-                  <button
-                    type="button"
-                    onClick={onFocusSwitchboard}
-                    className="px-2.5 py-1 rounded text-[11px] font-medium text-slate-400 hover:text-amber-200 transition-colors whitespace-nowrap cursor-pointer"
+                <div className="flex items-center gap-1.5">
+                  <ToggleGroup
+                    multiple={false}
+                    value={[controls.cameraPreset]}
+                    onValueChange={(vals) => {
+                      const next = vals[0] as CameraPreset | undefined;
+                      if (next) onSelectCameraPreset(next);
+                    }}
+                    aria-label="Camera presets"
                   >
-                    Switchboard
-                  </button>
+                    {CAMERA_PRESETS.map((cam) => (
+                      <Tooltip key={cam.id}>
+                        <TooltipTrigger
+                          render={<ToggleGroupItem value={cam.id} size="xs" />}
+                        >
+                          {cam.label}
+                        </TooltipTrigger>
+                        <TooltipPopup side="top">
+                          <span>{cam.label} camera</span>
+                          <Kbd>{cam.keyHint}</Kbd>
+                        </TooltipPopup>
+                      </Tooltip>
+                    ))}
+                  </ToggleGroup>
+
+                  <Tooltip>
+                    <TooltipTrigger
+                      render={
+                        <Button
+                          variant="secondary"
+                          size="xs"
+                          onClick={onFocusSwitchboard}
+                        />
+                      }
+                    >
+                      <SwitchboardFill className="size-3 text-amber-400" />
+                      <span>Switchboard</span>
+                    </TooltipTrigger>
+                    <TooltipPopup side="top">
+                      <span>Focus wall light switchboard</span>
+                    </TooltipPopup>
+                  </Tooltip>
                 </div>
 
                 <div className="flex items-center gap-1.5">
-                  <button
-                    type="button"
-                    onClick={onToggleAutoOrbit}
-                    className={`px-2 py-1 rounded text-[11px] font-medium border transition-colors cursor-pointer ${
-                      controls.autoOrbit
-                        ? 'bg-sky-500/15 border-sky-400/40 text-sky-200'
-                        : 'bg-white/5 border-white/10 text-slate-400 hover:text-slate-200'
-                    }`}
-                  >
-                    Orbit: {controls.autoOrbit ? 'On' : 'Off'}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => onOpenScreen('router')}
-                    title="Open Main Router screen full-screen"
-                    className="inline-flex items-center gap-1 px-2 py-1 rounded text-[11px] font-medium bg-white/5 border border-white/10 text-slate-300 hover:text-white hover:border-sky-400/40 transition-colors cursor-pointer"
-                  >
-                    <Maximize2 className="w-3 h-3 text-sky-300" aria-hidden="true" />
-                    <span>Screen</span>
-                  </button>
+                  <Tooltip>
+                    <TooltipTrigger
+                      render={
+                        <Button
+                          variant={controls.cameraMode === 'fpp' ? 'info' : 'secondary'}
+                          size="xs"
+                          onClick={() =>
+                            onSelectCameraMode(controls.cameraMode === 'fpp' ? 'orbit' : 'fpp')
+                          }
+                          aria-pressed={controls.cameraMode === 'fpp'}
+                        />
+                      }
+                    >
+                      {controls.cameraMode === 'fpp' ? (
+                        <CrosshairFill className="size-3" />
+                      ) : (
+                        <OrbitFill className="size-3" />
+                      )}
+                      <span>{controls.cameraMode === 'fpp' ? 'FPP Walk' : 'Orbit'}</span>
+                    </TooltipTrigger>
+                    <TooltipPopup side="top">
+                      <span>
+                        {controls.cameraMode === 'fpp'
+                          ? 'First-person walk (WASD, Shift, C, Space) · click for Orbit'
+                          : 'Switch to First-Person Player mode'}
+                      </span>
+                      <Kbd>V</Kbd>
+                    </TooltipPopup>
+                  </Tooltip>
+
+                  {controls.cameraMode === 'fpp' ? (
+                    <Tooltip>
+                      <TooltipTrigger
+                        render={
+                          <Button
+                            variant={pointerLocked ? 'success' : 'secondary'}
+                            size="xs"
+                            onClick={onTogglePointerLock}
+                            aria-pressed={pointerLocked}
+                          />
+                        }
+                      >
+                        <CrosshairFill className="size-3" />
+                        <span>{pointerLocked ? 'Locked' : 'Mouse Look'}</span>
+                      </TooltipTrigger>
+                      <TooltipPopup side="top">
+                        <span>Lock mouse for 360° FPS look (ESC to unlock)</span>
+                        <Kbd>F</Kbd>
+                      </TooltipPopup>
+                    </Tooltip>
+                  ) : (
+                    <Toggle
+                      variant="outline"
+                      size="xs"
+                      pressed={controls.autoOrbit}
+                      onPressedChange={() => onToggleAutoOrbit()}
+                      aria-label="Toggle auto orbit"
+                    >
+                      <OrbitFill className="size-3" />
+                      <span>Auto: {controls.autoOrbit ? 'On' : 'Off'}</span>
+                    </Toggle>
+                  )}
+
+                  <Tooltip>
+                    <TooltipTrigger
+                      render={
+                        <Button
+                          variant={showJoystick ? 'info' : 'secondary'}
+                          size="xs"
+                          onClick={onToggleJoystick}
+                          aria-pressed={showJoystick}
+                        />
+                      }
+                    >
+                      <svg viewBox="0 0 24 24" fill="currentColor" className="size-3" aria-hidden="true">
+                        <path d="M12 2.5a3.5 3.5 0 1 1-1.15 6.81v3.72c3.82.22 6.9 1.66 6.9 3.97 0 2.48-3.47 4.5-7.75 4.5S2.25 19.48 2.25 17c0-2.31 3.08-3.75 6.9-3.97V9.31A3.5 3.5 0 0 1 12 2.5Zm0 12.6c-3.15 0-5.65 1.05-5.65 1.9 0 .85 2.5 1.9 5.65 1.9s5.65-1.05 5.65-1.9c0-.85-2.5-1.9-5.65-1.9Z" />
+                      </svg>
+                      <span>Joystick</span>
+                    </TooltipTrigger>
+                    <TooltipPopup side="top">
+                      <span>{showJoystick ? 'Hide touch joystick' : 'Show touch joystick'}</span>
+                      <Kbd>J</Kbd>
+                    </TooltipPopup>
+                  </Tooltip>
+
+                  <Tooltip>
+                    <TooltipTrigger
+                      render={
+                        <Button
+                          variant="secondary"
+                          size="xs"
+                          onClick={() => onOpenScreen('router')}
+                        />
+                      }
+                    >
+                      <MaximizeFill className="size-3 text-sky-400" />
+                      <span>Screen</span>
+                    </TooltipTrigger>
+                    <TooltipPopup side="top">
+                      <span>Open Main Router console</span>
+                    </TooltipPopup>
+                  </Tooltip>
+
+                  <Tooltip>
+                    <TooltipTrigger
+                      render={
+                        <Button
+                          variant="secondary"
+                          size="xs"
+                          onClick={() => onOpenScreen('db-cluster')}
+                        />
+                      }
+                    >
+                      <HardDriveFill className="size-3 text-cyan-400" />
+                      <span>DB Console</span>
+                    </TooltipTrigger>
+                    <TooltipPopup side="top">
+                      <span>Open Exascale DB Vault &amp; Real-DB Adapter</span>
+                    </TooltipPopup>
+                  </Tooltip>
                 </div>
               </div>
 
-              {/* Clean Single-Line Live Swarm Status Readout */}
-              <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 pt-1.5 border-t border-white/8 text-[11px] font-mono tabular-nums text-slate-300">
-                <div className="flex flex-wrap items-center gap-x-4 gap-y-0.5">
+              <Separator />
+
+              {/* Clean Tabular Swarm Telemetry Readout */}
+              <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 font-mono text-[11px] tabular-nums text-muted-foreground">
+                <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
                   <span>
-                    <span className="text-slate-500 mr-1">REQ/1M</span>
-                    <span className="text-white font-semibold">{summary.requests1m}</span>
+                    <span className="mr-1.5 text-muted-foreground/75">REQ/1M</span>
+                    <AnimatedCounter
+                      value={summary.requests1m}
+                      className="font-semibold text-foreground"
+                    />
                   </span>
                   <span>
-                    <span className="text-slate-500 mr-1">TOTAL</span>
-                    <span className="text-slate-200">{summary.requestsTotal.toLocaleString()}</span>
+                    <span className="mr-1.5 text-muted-foreground/75">TOTAL</span>
+                    <AnimatedCounter
+                      value={summary.requestsTotal}
+                      className="text-foreground/90"
+                    />
                   </span>
                   <span>
-                    <span className="text-slate-500 mr-1">QUEUE</span>
-                    <span className="text-amber-300 font-semibold">{summary.totalInQueue}</span>
+                    <span className="mr-1.5 text-muted-foreground/75">QUEUE</span>
+                    <AnimatedCounter
+                      value={summary.totalInQueue}
+                      className="font-semibold text-warning-foreground"
+                    />
                   </span>
                   <span>
-                    <span className="text-slate-500 mr-1">LOAD</span>
-                    <span
-                      className={`font-semibold ${
+                    <span className="mr-1.5 text-muted-foreground/75">LOAD</span>
+                    <AnimatedCounter
+                      value={summary.coreLoad}
+                      suffix="%"
+                      className={cn(
+                        'font-semibold',
                         summary.spikeActive || summary.coreLoad >= 82
-                          ? 'text-rose-300'
+                          ? 'text-destructive-foreground'
                           : summary.coreLoad >= 58
-                            ? 'text-amber-300'
-                            : 'text-emerald-300'
-                      }`}
-                    >
-                      {summary.coreLoad}%
-                    </span>
+                            ? 'text-warning-foreground'
+                            : 'text-success-foreground'
+                      )}
+                    />
                   </span>
                   {summary.spikeActive && (
-                    <span className="inline-flex items-center gap-1 text-rose-300 font-semibold">
-                      <Zap className="w-3 h-3" aria-hidden="true" />
-                      SPIKE
-                    </span>
+                    <Badge variant="error" size="sm" className="font-mono">
+                      <ZapFill className="size-2.5" />
+                      <span>SPIKE</span>
+                    </Badge>
                   )}
                 </div>
 
                 <div className="flex items-center gap-2">
                   {isDisconnected ? (
-                    <button
-                      type="button"
+                    <Button
+                      variant="warning"
+                      size="xs"
                       onClick={onReconnect}
-                      className="inline-flex items-center gap-1 text-amber-300 hover:text-amber-200 cursor-pointer"
+                      className="h-5 px-2 font-mono text-[10.5px]"
                     >
-                      <RefreshCw className="w-3 h-3" aria-hidden="true" />
+                      <RefreshFill className="size-2.5" />
                       <span>Reconnect</span>
-                    </button>
+                    </Button>
                   ) : (
-                    <span className="text-emerald-400/90 text-[10px]">LIVE · swarm.kouzu.in</span>
+                    <span className="text-[10.5px] text-success-foreground/90">
+                      LIVE · swarm.kouzu.in
+                    </span>
                   )}
                 </div>
               </div>
             </div>
-          )}
+          </TabsPanel>
 
-          {activeTab === 'nodes' && (
-            <div className="max-h-36 overflow-y-auto pr-0.5">
+          {/* Tab 2: Live Cluster Nodes */}
+          <TabsPanel value="nodes" className="px-3 py-2.5">
+            <ScrollArea className="max-h-36">
               {nodes.length === 0 ? (
-                <div className="py-5 text-center text-xs font-mono text-slate-400">
+                <div className="py-5 text-center font-mono text-xs text-muted-foreground">
                   Syncing live Swarm instances...
                 </div>
               ) : (
-                <div className="grid grid-cols-2 sm:grid-cols-5 gap-1.5">
+                <div className="grid grid-cols-2 gap-1.5 pr-1 sm:grid-cols-5">
                   {nodes.map((node) => {
                     const isSelected = selectedId === node.id;
-                    const barColor = !node.online
-                      ? 'bg-slate-700'
+                    const loadPct = node.online ? Math.round(node.load) : 0;
+                    const indicatorCls = !node.online
+                      ? 'bg-muted-foreground/40'
                       : node.paused
                         ? 'bg-amber-400'
                         : node.status === 'overloaded'
@@ -412,96 +754,111 @@ export function BottomControlDock({
                     return (
                       <div
                         key={node.id}
-                        className={`rounded-md px-2 py-1.5 border transition-colors flex flex-col gap-1 ${
+                        className={cn(
+                          'flex flex-col gap-1.5 rounded-lg px-2.5 py-2 transition-colors duration-150',
                           isSelected
-                            ? 'bg-white/10 border-sky-400/65'
-                            : 'bg-black/40 border-white/10 hover:border-white/25'
-                        }`}
+                            ? 'bg-sky-400/20 ring-1 ring-sky-400/50'
+                            : 'bg-white/[0.07] hover:bg-white/[0.11]'
+                        )}
                       >
                         <div className="flex items-center justify-between gap-1">
                           <button
                             type="button"
                             onClick={() => onFocusEntity(node.id)}
-                            className="font-mono text-[11px] font-semibold text-slate-100 hover:text-sky-300 truncate cursor-pointer text-left"
+                            className="cursor-pointer truncate text-left font-mono text-[11px] font-semibold text-foreground outline-none transition-colors hover:text-sky-300 focus-visible:underline"
                           >
                             {node.code}
                           </button>
-                          <button
-                            type="button"
-                            onClick={() => onOpenScreen(node.id)}
-                            title={`Open ${node.code} full-screen`}
-                            aria-label={`Open ${node.code} full-screen`}
-                            className="p-0.5 rounded text-slate-400 hover:text-sky-300 hover:bg-white/10 transition-colors cursor-pointer shrink-0"
-                          >
-                            <Maximize2 className="w-3 h-3" />
-                          </button>
+                          <Tooltip>
+                            <TooltipTrigger
+                              render={
+                                <Button
+                                  variant="secondary"
+                                  size="icon-xs"
+                                  onClick={() => onOpenScreen(node.id)}
+                                  aria-label={`Open ${node.code} full-screen`}
+                                  className="size-5 bg-white/10 text-foreground/80 hover:bg-sky-400 hover:text-slate-950"
+                                />
+                              }
+                            >
+                              <MaximizeFill className="size-2.5" />
+                            </TooltipTrigger>
+                            <TooltipPopup side="top">
+                              <span>Open {node.code} monitor</span>
+                            </TooltipPopup>
+                          </Tooltip>
                         </div>
 
-                        <div className="w-full h-1 rounded-full bg-slate-900 overflow-hidden">
-                          <div
-                            className={`h-full transition-all duration-300 ${barColor}`}
-                            style={{ width: `${node.online ? Math.round(node.load) : 0}%` }}
-                          />
-                        </div>
+                        <Progress
+                          value={loadPct}
+                          aria-label={`${node.code} load`}
+                          trackClassName="h-1 bg-white/12"
+                          indicatorClassName={indicatorCls}
+                        />
 
-                        <div className="flex items-center justify-between text-[9.5px] font-mono tabular-nums">
+                        <div className="flex items-center justify-between font-mono text-[9.5px] tabular-nums">
                           <span
-                            className={
+                            className={cn(
                               !node.online
-                                ? 'text-rose-400'
+                                ? 'text-destructive-foreground'
                                 : node.paused
-                                  ? 'text-amber-300'
-                                  : 'text-emerald-300'
-                            }
+                                  ? 'text-warning-foreground'
+                                  : 'text-success-foreground'
+                            )}
                           >
-                            {!node.online ? 'DOWN' : node.paused ? 'PAUSE' : `${Math.round(node.load)}%`}
+                            {!node.online ? (
+                              'DOWN'
+                            ) : node.paused ? (
+                              'PAUSE'
+                            ) : (
+                              <AnimatedCounter value={loadPct} suffix="%" />
+                            )}
                           </span>
-                          <span className="text-slate-400">Q:{node.inQueue}</span>
+                          <span className="text-muted-foreground">
+                            Q:<AnimatedCounter value={node.inQueue} />
+                          </span>
                         </div>
                       </div>
                     );
                   })}
                 </div>
               )}
-            </div>
-          )}
+            </ScrollArea>
+          </TabsPanel>
 
-          {activeTab === 'audio' && (
-            <div className="grid grid-cols-2 sm:grid-cols-5 gap-1.5">
-              {(
-                [
-                  { key: 'beeps', label: 'Buzzer', icon: Radio, activeCls: 'bg-cyan-500/18 border-cyan-400/45 text-cyan-100' },
-                  { key: 'fans', label: 'Fans', icon: Fan, activeCls: 'bg-emerald-500/15 border-emerald-400/45 text-emerald-100' },
-                  { key: 'pipes', label: 'Pipes', icon: Droplets, activeCls: 'bg-blue-500/15 border-blue-400/45 text-blue-100' },
-                  { key: 'sfx', label: 'Switches', icon: Zap, activeCls: 'bg-amber-500/15 border-amber-400/45 text-amber-100' },
-                  { key: 'music', label: 'Ambient', icon: Music, activeCls: 'bg-indigo-500/18 border-indigo-400/45 text-indigo-100' },
-                ] as const
-              ).map(({ key, label, icon: Icon, activeCls }) => {
+          {/* Tab 3: Room Audio Mixer */}
+          <TabsPanel value="audio" className="px-3 py-2.5">
+            <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-5">
+              {AUDIO_CHANNELS.map(({ key, label, icon: Icon, activeTone, iconActive }) => {
                 const isOn = controls.audioChannels[key] && controls.soundEnabled;
                 return (
-                  <button
+                  <label
                     key={key}
-                    type="button"
-                    onClick={() => onToggleAudioChannel(key)}
-                    className={`flex items-center justify-between gap-1.5 px-2.5 py-2 rounded border text-left transition-colors cursor-pointer ${
+                    className={cn(
+                      'flex cursor-pointer items-center justify-between gap-1.5 rounded-lg px-2.5 py-2 transition-colors duration-150',
                       isOn
-                        ? activeCls
-                        : 'bg-black/40 border-white/10 text-slate-400 hover:text-slate-200'
-                    }`}
+                        ? activeTone
+                        : 'bg-white/[0.07] text-muted-foreground hover:bg-white/[0.11] hover:text-foreground'
+                    )}
                   >
-                    <div className="flex items-center gap-1.5 min-w-0">
-                      <Icon className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                      <span className="text-[11px] font-medium truncate">{label}</span>
-                    </div>
-                    <span className="font-mono text-[9.5px] opacity-80">
-                      {controls.audioChannels[key] ? 'ON' : 'OFF'}
+                    <span className="flex min-w-0 items-center gap-1.5">
+                      <Icon
+                        className={cn('size-3.5 shrink-0', isOn ? iconActive : 'opacity-70')}
+                      />
+                      <span className="truncate text-[11px] font-semibold">{label}</span>
                     </span>
-                  </button>
+                    <Switch
+                      size="sm"
+                      checked={isOn}
+                      onCheckedChange={() => onToggleAudioChannel(key)}
+                      aria-label={`Toggle ${label} audio`}
+                    />
+                  </label>
                 );
               })}
             </div>
-          )}
-        </div>
+          </TabsPanel>
+        </Tabs>
       </div>
     </div>
   );

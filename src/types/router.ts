@@ -1,10 +1,85 @@
-export type CameraPreset = 'orbital' | 'tactical' | 'core' | 'low-angle';
+export type CameraPreset = 'orbital' | 'tactical' | 'core' | 'low-angle' | 'db-vault';
+
+export type CameraMode = 'fpp' | 'orbit';
 
 export type NodeStatus = 'healthy' | 'elevated' | 'overloaded' | 'paused' | 'offline';
 
 export type PacketType = 'api' | 'stream' | 'compute' | 'auth';
 
 export type SwarmConnectionStatus = 'connecting' | 'live' | 'reconnecting' | 'error';
+
+export type DbAdapterMode = 'sim' | 'websocket' | 'rest';
+
+export type DbConnectionStatus = 'sim' | 'connecting' | 'live' | 'error';
+
+export type DbShardRole = 'PRIMARY' | 'REPLICA' | 'ANALYTICS' | 'ARCHIVE';
+
+export type DbShardStatus = 'online' | 'busy' | 'syncing' | 'degraded';
+
+export interface DbShardNodeState {
+  id: string; // e.g. "db-exa-01"
+  code: string; // e.g. "DB-EXA-01"
+  name: string;
+  role: DbShardRole;
+  status: DbShardStatus;
+  cpuLoad: number; // 0..100
+  iops: number;
+  storagePct: number; // 0..100
+  tempC: number;
+  activeQueries: number;
+  replicationLagMs: number;
+}
+
+export interface DbQueryLogEntry {
+  id: string;
+  timestamp: string;
+  op: 'SELECT' | 'INSERT' | 'UPDATE' | 'SYNC';
+  targetShard: string;
+  durationMs: number;
+  rowsAffected: number;
+  ok: boolean;
+}
+
+export interface DbClusterSummary {
+  mode: DbAdapterMode;
+  connectionStatus: DbConnectionStatus;
+  endpointUrl: string;
+  lastError: string | null;
+  qps: number;
+  readsPerSec: number;
+  writesPerSec: number;
+  p99LatencyMs: number;
+  activeConnections: number;
+  cacheHitPct: number;
+  replicationLagMs: number;
+  storageUsedTb: number;
+  storageTotalTb: number;
+  coolantTempC: number;
+  clusterLoad: number; // 0..100
+  lastUpdateMs: number;
+}
+
+export interface DbAdapterConfig {
+  mode: DbAdapterMode;
+  endpointUrl: string;
+  pollIntervalMs: number;
+}
+
+/** Optional normalized payload a real DB WebSocket or REST endpoint can emit */
+export interface ExternalDbPayload {
+  qps?: number;
+  readsPerSec?: number;
+  writesPerSec?: number;
+  p99LatencyMs?: number;
+  activeConnections?: number;
+  cacheHitPct?: number;
+  replicationLagMs?: number;
+  storageUsedTb?: number;
+  storageTotalTb?: number;
+  coolantTempC?: number;
+  shards?: Array<Partial<DbShardNodeState> & { id?: string; code?: string }>;
+  queries?: Array<Partial<DbQueryLogEntry>>;
+}
 
 export type HandGestureType =
   | 'none'
@@ -149,6 +224,8 @@ export interface SimControlState {
   showLabels: boolean;
   soundEnabled: boolean;
   roomLightsOn: boolean;
+  fanRgbOn: boolean;
   audioChannels: AudioChannelConfig;
   cameraPreset: CameraPreset;
+  cameraMode: CameraMode;
 }

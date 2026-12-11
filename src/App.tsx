@@ -1,15 +1,28 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { BottomControlDock } from './components/BottomControlDock';
+import { ControlsHelpModal } from './components/ControlsHelpModal';
 import { FullscreenScreenModal } from './components/FullscreenScreenModal';
 import { HandControlOverlay } from './components/HandControlOverlay';
+import { MobileJoystickOverlay } from './components/MobileJoystickOverlay';
 import { NodeLabelsOverlay } from './components/NodeLabelsOverlay';
+import { Alert, AlertDescription, AlertTitle } from './components/ui/alert';
+import { Button } from './components/ui/button';
+import { Card } from './components/ui/card';
+import { AlertFill, RefreshFill } from './components/ui/filled-icons';
+import { TooltipProvider } from './components/ui/tooltip';
+import { DbTelemetryEngine } from './engine/DbTelemetryEngine';
 import { HandGestureController } from './engine/HandGestureController';
 import { RouterSimulation } from './engine/RouterSimulation';
 import { SoundEngine } from './engine/SoundEngine';
 import { RouterSceneController } from './scene/RouterSceneController';
 import {
   AudioChannelConfig,
+  CameraMode,
   CameraPreset,
+  DbAdapterConfig,
+  DbClusterSummary,
+  DbQueryLogEntry,
+  DbShardNodeState,
   HandTrackingFrame,
   HandTrackingStatus,
   ProjectedLabel,
@@ -40,6 +53,7 @@ const EMPTY_HAND_FRAME: HandTrackingFrame = {
 export default function App() {
   const canvasMountRef = useRef<HTMLDivElement | null>(null);
   const simRef = useRef<RouterSimulation | null>(null);
+  const dbRef = useRef<DbTelemetryEngine | null>(null);
   const soundRef = useRef<SoundEngine | null>(null);
   const sceneRef = useRef<RouterSceneController | null>(null);
   const handCtrlRef = useRef<HandGestureController | null>(null);
@@ -47,16 +61,20 @@ export default function App() {
   if (!simRef.current) {
     simRef.current = new RouterSimulation();
   }
+  if (!dbRef.current) {
+    dbRef.current = new DbTelemetryEngine();
+  }
   if (!soundRef.current) {
     soundRef.current = new SoundEngine();
   }
 
   const [controls, setControls] = useState<SimControlState>({
     paused: false,
-    autoOrbit: true,
+    autoOrbit: false,
     showLabels: false, // Live 3D telemetry LCD screens are mounted directly on every server
     soundEnabled: false,
     roomLightsOn: true, // Balanced room lighting ON by default; toggleable via 3D Wall Switchboard or L key
+    fanRgbOn: true, // Animated RGB lighting on all server, ceiling & PC fans; toggleable via Dock or G key
     audioChannels: {
       fans: true,
       pipes: true,
@@ -65,6 +83,7 @@ export default function App() {
       music: false,
     },
     cameraPreset: 'orbital',
+    cameraMode: 'fpp',
   });
 
   const [nodes, setNodes] = useState<ServerNodeState[]>(() =>
@@ -72,13 +91,38 @@ export default function App() {
   );
   const [logs, setLogs] = useState<RequestLogEntry[]>(() => [...simRef.current!.logs]);
   const [summary, setSummary] = useState<RouterSummary>(() => simRef.current!.getSummary());
+  const [dbSummary, setDbSummary] = useState<DbClusterSummary>(() => dbRef.current!.getSummary());
+  const [dbShards, setDbShards] = useState<DbShardNodeState[]>(() =>
+    dbRef.current!.shards.map((s) => ({ ...s }))
+  );
+  const [dbQueries, setDbQueries] = useState<DbQueryLogEntry[]>(() => [...dbRef.current!.queries]);
+  const [dbConfig, setDbConfig] = useState<DbAdapterConfig>(() => dbRef.current!.getConfig());
   const [labels, setLabels] = useState<ProjectedLabel[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [hoveredId, setHoveredId] = useState<string | null>(null);
   const [fullscreenScreenId, setFullscreenScreenId] = useState<string | null>(null);
   const fullscreenScreenRef = useRef<string | null>(null);
-  const [dockCollapsed, setDockCollapsed] = useState(false);
+  const [dockCollapsed, setDockCollapsed] = useState(() =>
+    typeof window !== 'undefined' ? window.innerWidth < 640 : false
+  );
   const [webglError, setWebglError] = useState(false);
+  const [pointerLocked, setPointerLocked] = useState(false);
+  const [showJoystick, setShowJoystick] = useState(() => {
+    if (typeof window === 'undefined') return false;
+    const coarse = window.matchMedia?.('(pointer: coarse)').matches ?? false;
+    return coarse || navigator.maxTouchPoints > 0 || window.innerWidth < 900;
+  });
+  const [helpOpen, setHelpOpen] = useState(false);
+  const helpOpenRef = useRef(false);
+  const isTouchDevice =
+    typeof window !== 'undefined' &&
+    ((window.matchMedia?.('(pointer: coarse)').matches ?? false) ||
+      navigator.maxTouchPoints > 0 ||
+      window.innerWidth < 900);
+
+  useEffect(() => {
+    helpOpenRef.current = helpOpen;
+  }, [helpOpen]);
 
   useEffect(() => {
     fullscreenScreenRef.current = fullscreenScreenId;
@@ -109,12 +153,13 @@ export default function App() {
   useEffect(() => {
     const container = canvasMountRef.current;
     const sim = simRef.current!;
+    const dbEngine = dbRef.current!;
     const sound = soundRef.current!;
     if (!container) return;
 
     let controller: RouterSceneController | null = null;
     try {
-      controller = new RouterSceneController(container, sim, sound, {
+      controller = new RouterSceneController(container, sim, dbEngine, sound, {
         onSelectEntity: (id) => setSelectedId(id),
         onHoverEntity: (id) => setHoveredId(id),
         onLabelsUpdate: (nextLabels) => setLabels(nextLabels),
@@ -122,6 +167,7 @@ export default function App() {
           setControls((prev) => ({ ...prev, roomLightsOn: nextOn })),
         onOpenScreen: (targetId) => setFullscreenScreenId(targetId),
         onContextLost: (lost) => setWebglError(lost),
+        onPointerLockChange: (locked) => setPointerLocked(locked),
       });
       sceneRef.current = controller;
     } catch {
@@ -133,6 +179,13 @@ export default function App() {
       setNodes(liveNodes.map((n) => ({ ...n })));
       setLogs([...sim.logs]);
       setSummary(sim.getSummary());
+    });
+
+    const unsubDb = dbEngine.subscribe(() => {
+      setDbSummary(dbEngine.getSummary());
+      setDbShards(dbEngine.shards.map((s) => ({ ...s })));
+      setDbQueries([...dbEngine.queries]);
+      setDbConfig(dbEngine.getConfig());
     });
 
     const extractControlLabel = (el: HTMLElement): string => {
@@ -158,7 +211,9 @@ export default function App() {
             if (!(node instanceof HTMLElement)) continue;
             const uiRoot = node.closest('[data-hand-ui="true"]');
             if (!uiRoot) continue;
-            const interactive = node.closest('button:not(:disabled)');
+            const interactive = node.closest(
+              'button:not(:disabled), [role="switch"]:not([aria-disabled="true"]), [role="tab"]:not([aria-disabled="true"])'
+            );
             if (interactive instanceof HTMLElement && uiRoot.contains(interactive)) {
               hitControl = interactive;
               break;
@@ -222,10 +277,14 @@ export default function App() {
       setNodes(sim.nodes.map((n) => ({ ...n })));
       setLogs([...sim.logs]);
       setSummary(sim.getSummary());
+      setDbSummary(dbEngine.getSummary());
+      setDbShards(dbEngine.shards.map((s) => ({ ...s })));
+      setDbQueries([...dbEngine.queries]);
     }, 250);
 
     return () => {
       unsubTopology();
+      unsubDb();
       window.clearInterval(uiTimer);
       if (clickFlashTimerRef.current) window.clearTimeout(clickFlashTimerRef.current);
       clearHandUiHover();
@@ -233,6 +292,7 @@ export default function App() {
       handCtrlRef.current = null;
       controller?.dispose();
       sceneRef.current = null;
+      dbEngine.dispose();
       sim.dispose();
       sound.dispose();
     };
@@ -245,6 +305,28 @@ export default function App() {
         setDockCollapsed((c) => !c);
       } else if (e.key === 'l' || e.key === 'L') {
         sceneRef.current?.toggleRoomLights(true);
+      } else if (e.key === 'g' || e.key === 'G') {
+        setControls((prev) => {
+          const next = !prev.fanRgbOn;
+          sceneRef.current?.setFanRgb(next);
+          soundRef.current?.playUiClick();
+          return { ...prev, fanRgbOn: next };
+        });
+      } else if (e.key === 'f' || e.key === 'F') {
+        sceneRef.current?.togglePointerLock();
+        setControls((prev) => ({ ...prev, cameraMode: 'fpp', autoOrbit: false }));
+      } else if (e.key === 'j' || e.key === 'J') {
+        setShowJoystick((s) => !s);
+      } else if (e.key === 'v' || e.key === 'V') {
+        setControls((prev) => {
+          const nextMode: CameraMode = prev.cameraMode === 'fpp' ? 'orbit' : 'fpp';
+          sceneRef.current?.setCameraMode(nextMode);
+          return {
+            ...prev,
+            cameraMode: nextMode,
+            autoOrbit: nextMode === 'fpp' ? false : prev.autoOrbit,
+          };
+        });
       } else if (e.key === 'r' || e.key === 'R') {
         sceneRef.current?.resetView();
         setSelectedId(null);
@@ -254,11 +336,10 @@ export default function App() {
         setControls((prev) => ({
           ...prev,
           paused: false,
-          autoOrbit: true,
+          autoOrbit: false,
           cameraPreset: 'orbital',
         }));
-      } else if (e.code === 'Space') {
-        e.preventDefault();
+      } else if (e.key === 'p' || e.key === 'P') {
         setControls((prev) => {
           const nextPaused = !prev.paused;
           if (simRef.current) simRef.current.paused = nextPaused;
@@ -276,11 +357,22 @@ export default function App() {
       } else if (e.key === '4') {
         sceneRef.current?.setCameraPreset('low-angle');
         setControls((prev) => ({ ...prev, cameraPreset: 'low-angle' }));
+      } else if (e.key === '5') {
+        sceneRef.current?.setCameraPreset('db-vault');
+        setControls((prev) => ({ ...prev, cameraPreset: 'db-vault' }));
       } else if (e.key === '+' || e.key === '=') {
         sceneRef.current?.zoomByStep('in');
       } else if (e.key === '-' || e.key === '_') {
         sceneRef.current?.zoomByStep('out');
+      } else if (e.key === '?' || (e.key === '/' && !e.ctrlKey && !e.metaKey)) {
+        e.preventDefault();
+        sceneRef.current?.exitPointerLock();
+        setHelpOpen((open) => !open);
       } else if (e.key === 'Escape') {
+        if (helpOpenRef.current) {
+          setHelpOpen(false);
+          return;
+        }
         if (fullscreenScreenRef.current) {
           setFullscreenScreenId(null);
           return;
@@ -341,7 +433,7 @@ export default function App() {
     setControls((prev) => ({
       ...prev,
       paused: false,
-      autoOrbit: true,
+      autoOrbit: false,
       cameraPreset: 'orbital',
     }));
     soundRef.current?.playSelectWhoosh();
@@ -349,6 +441,15 @@ export default function App() {
 
   const handleToggleRoomLights = useCallback(() => {
     sceneRef.current?.toggleRoomLights(true);
+  }, []);
+
+  const handleToggleFanRgb = useCallback(() => {
+    setControls((prev) => {
+      const next = !prev.fanRgbOn;
+      sceneRef.current?.setFanRgb(next);
+      soundRef.current?.playUiClick();
+      return { ...prev, fanRgbOn: next };
+    });
   }, []);
 
   const handleFocusSwitchboard = useCallback(() => {
@@ -359,8 +460,50 @@ export default function App() {
     setControls((prev) => {
       const next = !prev.autoOrbit;
       sceneRef.current?.setAutoOrbit(next);
-      return { ...prev, autoOrbit: next };
+      return {
+        ...prev,
+        autoOrbit: next,
+        cameraMode: next ? 'orbit' : prev.cameraMode,
+      };
     });
+  }, []);
+
+  const handleSelectCameraMode = useCallback((mode: CameraMode) => {
+    sceneRef.current?.setCameraMode(mode);
+    setControls((prev) => ({
+      ...prev,
+      cameraMode: mode,
+      autoOrbit: mode === 'fpp' ? false : prev.autoOrbit,
+    }));
+  }, []);
+
+  const handleTogglePointerLock = useCallback(() => {
+    sceneRef.current?.togglePointerLock();
+    setControls((prev) => ({ ...prev, cameraMode: 'fpp', autoOrbit: false }));
+  }, []);
+
+  const handleToggleJoystick = useCallback(() => {
+    setShowJoystick((prev) => !prev);
+  }, []);
+
+  const handleJoystickMove = useCallback(
+    (strafeX: number, forwardY: number, sprint: boolean) => {
+      sceneRef.current?.setVirtualJoystick(strafeX, forwardY, sprint);
+    },
+    []
+  );
+
+  const handleJoystickJump = useCallback(() => {
+    sceneRef.current?.triggerJump();
+  }, []);
+
+  const handleJoystickCrouch = useCallback((crouching: boolean) => {
+    sceneRef.current?.setVirtualCrouch(crouching);
+  }, []);
+
+  const handleOpenHelp = useCallback(() => {
+    sceneRef.current?.exitPointerLock();
+    setHelpOpen(true);
   }, []);
 
   const handleToggleSound = useCallback(() => {
@@ -391,6 +534,11 @@ export default function App() {
     setControls((prev) => ({ ...prev, cameraPreset: preset }));
   }, []);
 
+  const handleOpenScreen = useCallback((id: string) => {
+    sceneRef.current?.exitPointerLock();
+    setFullscreenScreenId(id);
+  }, []);
+
   const handleSelectEntity = useCallback((id: string | null) => {
     setSelectedId(id);
     sceneRef.current?.setSelectedEntity(id);
@@ -407,97 +555,193 @@ export default function App() {
     sceneRef.current?.setExternalHoverEntity(id);
   }, []);
 
+  const handleConfigureDbAdapter = useCallback((cfg: DbAdapterConfig) => {
+    dbRef.current?.configureAdapter(cfg);
+    if (dbRef.current) {
+      setDbConfig(dbRef.current.getConfig());
+      setDbSummary(dbRef.current.getSummary());
+    }
+  }, []);
+
   const snappedTargetLabel =
     handSnappedId === 'router'
       ? 'Swarm Main Router'
       : handSnappedId === 'switchboard'
         ? 'Room Lights Switchboard'
-        : handSnappedId
-          ? (() => {
-              const n = nodes.find((node) => node.id === handSnappedId);
-              return n ? `${n.code} · ${n.name}` : null;
-            })()
-          : null;
+        : handSnappedId === 'db-cluster'
+          ? 'Exascale DB Vault'
+          : handSnappedId && handSnappedId.startsWith('db-exa-')
+            ? (() => {
+                const s = dbShards.find((sh) => sh.id === handSnappedId);
+                return s ? `${s.code} · ${s.name}` : null;
+              })()
+            : handSnappedId
+              ? (() => {
+                  const n = nodes.find((node) => node.id === handSnappedId);
+                  return n ? `${n.code} · ${n.name}` : null;
+                })()
+              : null;
 
   return (
-    <main className="relative w-screen h-screen overflow-hidden bg-slate-950">
-      <div
-        ref={canvasMountRef}
-        className="absolute inset-0 w-full h-full"
-        aria-label="3D Realistic Swarm Router Server Room with Fiber-Optic Cables, Cooling Pipes, and Switchboard"
-      />
-
-      {webglError && (
-        <div className="absolute inset-0 z-30 flex items-center justify-center bg-black/95 p-6">
-          <div className="max-w-md rounded-xl border border-slate-800 bg-slate-950 p-6 text-center">
-            <h1 className="font-display text-lg font-semibold text-white mb-2">
-              3D Graphics Context Unavailable
-            </h1>
-            <p className="text-sm text-slate-400">
-              WebGL rendering is paused or unsupported in this browser session. Reload the page or enable hardware acceleration to restore the 3D viewport.
-            </p>
-          </div>
-        </div>
-      )}
-
-      {controls.showLabels && !webglError && (
-        <NodeLabelsOverlay
-          labels={labels}
-          selectedId={selectedId}
-          hoveredId={hoveredId ?? handSnappedId}
-          onSelect={handleFocusEntity}
-          onHover={handleLabelHover}
+    <TooltipProvider>
+      <main className="relative h-screen w-screen overflow-hidden bg-background">
+        <div
+          ref={canvasMountRef}
+          className="absolute inset-0 h-full w-full"
+          aria-label="3D Realistic Swarm Router Server Room with Fiber-Optic Cables, Cooling Pipes, and Switchboard"
         />
-      )}
 
-      <HandControlOverlay
-        status={handStatus}
-        errorMessage={handError}
-        frame={handFrame}
-        snappedTargetId={handSnappedId}
-        snappedTargetLabel={snappedTargetLabel}
-        hoveredUiLabel={hoveredUiLabel}
-        hoveredUiIsSlider={hoveredUiIsSlider}
-        handClickFlash={handClickFlash}
-        reticleX={reticlePos.x}
-        reticleY={reticlePos.y}
-        onStop={handleStopHandControl}
-      />
+        {webglError && (
+          <div className="absolute inset-0 z-30 flex items-center justify-center bg-black/90 p-6 backdrop-blur-md">
+            <Card className="w-full max-w-md gap-4 border-border/90 bg-popover/85 p-5">
+              <Alert variant="warning">
+                <AlertFill />
+                <div className="flex flex-col gap-1">
+                  <AlertTitle className="font-heading text-base font-semibold">
+                    3D Graphics Context Unavailable
+                  </AlertTitle>
+                  <AlertDescription className="text-muted-foreground">
+                    WebGL rendering is paused or unsupported in this browser session. Reload the
+                    page or enable hardware acceleration to restore the 3D viewport.
+                  </AlertDescription>
+                </div>
+              </Alert>
+              <div className="flex justify-end">
+                <Button
+                  variant="default"
+                  size="sm"
+                  onClick={() => window.location.reload()}
+                >
+                  <RefreshFill className="size-3.5" />
+                  <span>Reload Viewport</span>
+                </Button>
+              </div>
+            </Card>
+          </div>
+        )}
 
-      <BottomControlDock
-        controls={controls}
-        nodes={nodes}
-        summary={summary}
-        selectedId={selectedId}
-        collapsed={dockCollapsed}
-        handStatus={handStatus}
-        onToggleCollapse={() => setDockCollapsed((c) => !c)}
-        onToggleHandControl={handleToggleHandControl}
-        onToggleRoomLights={handleToggleRoomLights}
-        onFocusSwitchboard={handleFocusSwitchboard}
-        onResetView={handleResetView}
-        onReconnect={handleReconnect}
-        onToggleAutoOrbit={handleToggleAutoOrbit}
-        onToggleSound={handleToggleSound}
-        onToggleAudioChannel={handleToggleAudioChannel}
-        onSelectCameraPreset={handleSelectCameraPreset}
-        onSelectEntity={handleSelectEntity}
-        onFocusEntity={handleFocusEntity}
-        onOpenScreen={setFullscreenScreenId}
-      />
+        {controls.showLabels && !webglError && (
+          <NodeLabelsOverlay
+            labels={labels}
+            selectedId={selectedId}
+            hoveredId={hoveredId ?? handSnappedId}
+            onSelect={handleFocusEntity}
+            onHover={handleLabelHover}
+          />
+        )}
 
-      {fullscreenScreenId && (
+        <HandControlOverlay
+          status={handStatus}
+          errorMessage={handError}
+          frame={handFrame}
+          snappedTargetId={handSnappedId}
+          snappedTargetLabel={snappedTargetLabel}
+          hoveredUiLabel={hoveredUiLabel}
+          hoveredUiIsSlider={hoveredUiIsSlider}
+          handClickFlash={handClickFlash}
+          reticleX={reticlePos.x}
+          reticleY={reticlePos.y}
+          onStop={handleStopHandControl}
+        />
+
+        {pointerLocked && !fullscreenScreenId && (
+          <div
+            aria-hidden="true"
+            className="pointer-events-none fixed inset-0 z-10 flex items-center justify-center"
+          >
+            <div
+              className={`rounded-full transition-all duration-150 ${
+                hoveredId
+                  ? 'size-3.5 border-2 border-sky-400 bg-sky-400/35 shadow-[0_0_10px_rgba(56,189,248,0.85)]'
+                  : 'size-1.5 bg-white/85 shadow-[0_0_6px_rgba(0,0,0,0.9)]'
+              }`}
+            />
+          </div>
+        )}
+
+        <MobileJoystickOverlay
+          visible={
+            showJoystick &&
+            !fullscreenScreenId &&
+            !helpOpen &&
+            !webglError &&
+            !pointerLocked
+          }
+          cameraMode={controls.cameraMode}
+          dockCollapsed={dockCollapsed}
+          onMove={handleJoystickMove}
+          onJump={handleJoystickJump}
+          onToggleCrouch={handleJoystickCrouch}
+        />
+
+        {dockCollapsed && !fullscreenScreenId && !helpOpen && !pointerLocked && (
+          <div data-hand-ui="true" className="fixed right-4 top-4 z-20">
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={handleOpenHelp}
+              aria-label="Show PC and Mobile controls"
+              className="h-9 rounded-lg border border-white/12 bg-popover/78 px-3 text-xs font-medium text-foreground shadow-lg backdrop-blur-xl hover:bg-popover"
+            >
+              <span className="font-mono font-bold text-sky-400">?</span>
+              <span>Controls</span>
+            </Button>
+          </div>
+        )}
+
+        <BottomControlDock
+          controls={controls}
+          nodes={nodes}
+          summary={summary}
+          dbSummary={dbSummary}
+          dbShards={dbShards}
+          selectedId={selectedId}
+          collapsed={dockCollapsed}
+          handStatus={handStatus}
+          pointerLocked={pointerLocked}
+          showJoystick={showJoystick}
+          onToggleCollapse={() => setDockCollapsed((c) => !c)}
+          onToggleHandControl={handleToggleHandControl}
+          onToggleRoomLights={handleToggleRoomLights}
+          onToggleFanRgb={handleToggleFanRgb}
+          onFocusSwitchboard={handleFocusSwitchboard}
+          onResetView={handleResetView}
+          onReconnect={handleReconnect}
+          onToggleAutoOrbit={handleToggleAutoOrbit}
+          onToggleSound={handleToggleSound}
+          onToggleAudioChannel={handleToggleAudioChannel}
+          onSelectCameraMode={handleSelectCameraMode}
+          onTogglePointerLock={handleTogglePointerLock}
+          onToggleJoystick={handleToggleJoystick}
+          onOpenHelp={handleOpenHelp}
+          onSelectCameraPreset={handleSelectCameraPreset}
+          onSelectEntity={handleSelectEntity}
+          onFocusEntity={handleFocusEntity}
+          onOpenScreen={handleOpenScreen}
+        />
+
+        <ControlsHelpModal
+          open={helpOpen}
+          defaultPlatform={isTouchDevice || showJoystick ? 'mobile' : 'pc'}
+          onClose={() => setHelpOpen(false)}
+        />
+
         <FullscreenScreenModal
           screenId={fullscreenScreenId}
           summary={summary}
           nodes={nodes}
           logs={logs}
+          dbSummary={dbSummary}
+          dbShards={dbShards}
+          dbQueries={dbQueries}
+          dbConfig={dbConfig}
+          onConfigureDbAdapter={handleConfigureDbAdapter}
           onSelectScreen={setFullscreenScreenId}
           onFocus3D={handleFocusEntity}
           onReconnect={handleReconnect}
           onClose={() => setFullscreenScreenId(null)}
         />
-      )}
-    </main>
+      </main>
+    </TooltipProvider>
   );
 }

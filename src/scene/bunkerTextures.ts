@@ -21,6 +21,9 @@ export interface BunkerTextureSet {
   cableBraidAlbedo: THREE.CanvasTexture;
   cableBraidBump: THREE.CanvasTexture;
   switchboardFace: THREE.CanvasTexture;
+  kouzuBrandAlbedo: THREE.CanvasTexture;
+  kouzuBrandEmissive: THREE.CanvasTexture;
+  wallGlowHalo: THREE.CanvasTexture;
   dustSprite: THREE.CanvasTexture;
   contactShadow: THREE.CanvasTexture;
   dispose: () => void;
@@ -37,11 +40,19 @@ function mulberry32(seed: number) {
   };
 }
 
-function makeCanvas(w: number, h: number): [HTMLCanvasElement, CanvasRenderingContext2D] {
+function makeCanvas(
+  w: number,
+  h: number,
+  logicalW = w,
+  logicalH = h
+): [HTMLCanvasElement, CanvasRenderingContext2D] {
   const canvas = document.createElement('canvas');
   canvas.width = w;
   canvas.height = h;
   const ctx = canvas.getContext('2d')!;
+  if (w !== logicalW || h !== logicalH) {
+    ctx.scale(w / logicalW, h / logicalH);
+  }
   return [canvas, ctx];
 }
 
@@ -57,6 +68,9 @@ function finalizeTexture(
   tex.wrapT = THREE.RepeatWrapping;
   tex.repeat.set(repeatX, repeatY);
   tex.colorSpace = isColor ? THREE.SRGBColorSpace : THREE.NoColorSpace;
+  tex.generateMipmaps = true;
+  tex.minFilter = THREE.LinearMipmapLinearFilter;
+  tex.magFilter = THREE.LinearFilter;
   tex.anisotropy = maxAnisotropy;
   tex.needsUpdate = true;
   return tex;
@@ -87,11 +101,11 @@ export function createBunkerTextures(maxAnisotropy: number): BunkerTextureSet {
   };
 
   // ============================================================================
-  // 1. ARCHITECTURAL POURED CONCRETE WALLS (Realistic Neutral Industrial Concrete)
+  // 1. ARCHITECTURAL POURED CONCRETE WALLS (Crisp 1024px Neutral Industrial Concrete)
   // ============================================================================
-  const [cAlbCanvas, cAlb] = makeCanvas(512, 512);
-  const [cBmpCanvas, cBmp] = makeCanvas(512, 512);
-  const [cRghCanvas, cRgh] = makeCanvas(512, 512);
+  const [cAlbCanvas, cAlb] = makeCanvas(1024, 1024, 512, 512);
+  const [cBmpCanvas, cBmp] = makeCanvas(1024, 1024, 512, 512);
+  const [cRghCanvas, cRgh] = makeCanvas(1024, 1024, 512, 512);
 
   // Authentic architectural neutral concrete (#8c9197 base)
   cAlb.fillStyle = '#8b9096';
@@ -181,11 +195,11 @@ export function createBunkerTextures(maxAnisotropy: number): BunkerTextureSet {
   const concreteRoughness = register(cRghCanvas, false, 4, 2);
 
   // ============================================================================
-  // 2. REALISTIC 600mm RAISED ANTI-STATIC DATA-CENTER ACCESS FLOOR TILES
+  // 2. REALISTIC 600mm RAISED ANTI-STATIC DATA-CENTER ACCESS FLOOR TILES (Crisp 1024px)
   // ============================================================================
-  const [fAlbCanvas, fAlb] = makeCanvas(512, 512);
-  const [fBmpCanvas, fBmp] = makeCanvas(512, 512);
-  const [fRghCanvas, fRgh] = makeCanvas(512, 512);
+  const [fAlbCanvas, fAlb] = makeCanvas(1024, 1024, 512, 512);
+  const [fBmpCanvas, fBmp] = makeCanvas(1024, 1024, 512, 512);
+  const [fRghCanvas, fRgh] = makeCanvas(1024, 1024, 512, 512);
 
   // Realistic clean industrial cool-slate HPL laminate tile color (#5d646e)
   fAlb.fillStyle = '#5f6670';
@@ -392,11 +406,11 @@ export function createBunkerTextures(maxAnisotropy: number): BunkerTextureSet {
   const mainServerBump = register(msBmpC, false, 1, 1);
 
   // ============================================================================
-  // 6. SERVER NODE RACK FACEPLATE (Enterprise Powder-Coated Charcoal + Green/White LEDs)
+  // 6. SERVER NODE RACK FACEPLATE (Crisp 512x1024 Enterprise Powder-Coated Charcoal)
   // ============================================================================
-  const [nAlbC, nAlb] = makeCanvas(256, 512);
-  const [nEmiC, nEmi] = makeCanvas(256, 512);
-  const [nBmpC, nBmp] = makeCanvas(256, 512);
+  const [nAlbC, nAlb] = makeCanvas(512, 1024, 256, 512);
+  const [nEmiC, nEmi] = makeCanvas(512, 1024, 256, 512);
+  const [nBmpC, nBmp] = makeCanvas(512, 1024, 256, 512);
 
   nAlb.fillStyle = '#1c2026';
   nAlb.fillRect(0, 0, 256, 512);
@@ -547,9 +561,9 @@ export function createBunkerTextures(maxAnisotropy: number): BunkerTextureSet {
   const cableBraidBump = register(cbBmpC, false, 18, 2);
 
   // ============================================================================
-  // 9. CORNER WALL ELECTRICAL SWITCHBOARD CONTROL PANEL FACEPLATE
+  // 9. CORNER WALL ELECTRICAL SWITCHBOARD CONTROL PANEL FACEPLATE (Crisp 512x512 POT)
   // ============================================================================
-  const [swC, sw] = makeCanvas(256, 384);
+  const [swC, sw] = makeCanvas(512, 512, 256, 384);
   sw.fillStyle = '#313840';
   sw.fillRect(0, 0, 256, 384);
   sw.strokeStyle = '#181c22';
@@ -588,7 +602,200 @@ export function createBunkerTextures(maxAnisotropy: number): BunkerTextureSet {
   const switchboardFace = register(swC, true, 1, 1);
 
   // ============================================================================
-  // 10. SUBTLE DUST MOTE SPRITE & SOFT CONTACT SHADOW
+  // 10. KOUZU INDUSTRIES ARCHITECTURAL BACKLIT BRAND SIGNAGE (Ultra-Crisp 2048x512 POT)
+  // ============================================================================
+  const [kzAlbC, kzAlb] = makeCanvas(2048, 512, 1024, 320);
+  const [kzEmC, kzEm] = makeCanvas(2048, 512, 1024, 320);
+
+  // Dark anodized brushed titanium fascia plate for Albedo
+  const plateGrad = kzAlb.createLinearGradient(0, 0, 1024, 320);
+  plateGrad.addColorStop(0, '#131922');
+  plateGrad.addColorStop(0.5, '#1b2330');
+  plateGrad.addColorStop(1, '#11161f');
+  kzAlb.fillStyle = plateGrad;
+  kzAlb.fillRect(0, 0, 1024, 320);
+
+  // Fine horizontal brushed metal grain on fascia plate
+  kzAlb.fillStyle = 'rgba(255,255,255,0.025)';
+  for (let y = 0; y < 320; y += 3) {
+    kzAlb.fillRect(0, y, 1024, 1);
+  }
+
+  // Subtle architectural corner bracket hairline details on albedo
+  kzAlb.strokeStyle = 'rgba(148, 163, 184, 0.24)';
+  kzAlb.lineWidth = 2;
+  kzAlb.strokeRect(18, 18, 988, 284);
+
+  // Pure black background on Emissive map so only logo, lettering & light bars glow
+  kzEm.fillStyle = '#000000';
+  kzEm.fillRect(0, 0, 1024, 320);
+
+  const drawKouzuBrandGraphics = (
+    ctx: CanvasRenderingContext2D,
+    isEmissive: boolean
+  ) => {
+    const cx = 148;
+    const cy = 160;
+    const hexR = 84;
+
+    ctx.save();
+    // Outer chamfered hexagonal emblem frame
+    ctx.beginPath();
+    for (let s = 0; s < 6; s++) {
+      const a = (s / 6) * Math.PI * 2 - Math.PI / 2;
+      const hx = cx + Math.cos(a) * hexR;
+      const hy = cy + Math.sin(a) * hexR;
+      if (s === 0) ctx.moveTo(hx, hy);
+      else ctx.lineTo(hx, hy);
+    }
+    ctx.closePath();
+    ctx.strokeStyle = isEmissive ? '#38bdf8' : '#7dd3fc';
+    ctx.lineWidth = 7;
+    if (isEmissive) {
+      ctx.shadowColor = '#38bdf8';
+      ctx.shadowBlur = 18;
+    }
+    ctx.stroke();
+
+    // Inner precision hex ring
+    ctx.beginPath();
+    for (let s = 0; s < 6; s++) {
+      const a = (s / 6) * Math.PI * 2 - Math.PI / 2;
+      const hx = cx + Math.cos(a) * (hexR - 14);
+      const hy = cy + Math.sin(a) * (hexR - 14);
+      if (s === 0) ctx.moveTo(hx, hy);
+      else ctx.lineTo(hx, hy);
+    }
+    ctx.closePath();
+    ctx.strokeStyle = isEmissive ? 'rgba(56, 189, 248, 0.45)' : 'rgba(125, 211, 252, 0.35)';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+
+    // Geometric architectural "K" monogram inside the hexagon
+    ctx.shadowColor = isEmissive ? '#e0f2fe' : 'transparent';
+    ctx.shadowBlur = isEmissive ? 12 : 0;
+    ctx.fillStyle = isEmissive ? '#f8fafc' : '#f1f5f9';
+    // Vertical spine of K
+    ctx.fillRect(cx - 32, cy - 42, 16, 84);
+    // Upper diagonal wing of K
+    ctx.beginPath();
+    ctx.moveTo(cx - 12, cy - 2);
+    ctx.lineTo(cx + 22, cy - 42);
+    ctx.lineTo(cx + 38, cy - 42);
+    ctx.lineTo(cx + 2, cy + 2);
+    ctx.closePath();
+    ctx.fill();
+    // Lower diagonal wing of K (cyan-tipped energy accent)
+    ctx.fillStyle = isEmissive ? '#38bdf8' : '#38bdf8';
+    ctx.beginPath();
+    ctx.moveTo(cx - 8, cy + 4);
+    ctx.lineTo(cx + 8, cy - 8);
+    ctx.lineTo(cx + 40, cy + 42);
+    ctx.lineTo(cx + 21, cy + 42);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+
+    // Vertical luminous divider between emblem and wordmark
+    ctx.save();
+    ctx.fillStyle = isEmissive ? '#38bdf8' : '#38bdf8';
+    if (isEmissive) {
+      ctx.shadowColor = '#38bdf8';
+      ctx.shadowBlur = 14;
+    }
+    ctx.fillRect(262, 76, 4, 168);
+    ctx.restore();
+
+    // Main Primary Wordmark: K O U Z U
+    ctx.save();
+    ctx.font = '700 112px "IBM Plex Sans", "Inter", system-ui, sans-serif';
+    ctx.textBaseline = 'alphabetic';
+    const wordGrad = ctx.createLinearGradient(0, 74, 0, 178);
+    wordGrad.addColorStop(0, '#ffffff');
+    wordGrad.addColorStop(0.55, '#eef6ff');
+    wordGrad.addColorStop(1, '#bae6fd');
+    ctx.fillStyle = wordGrad;
+    if (isEmissive) {
+      ctx.shadowColor = 'rgba(186, 230, 253, 0.85)';
+      ctx.shadowBlur = 16;
+    }
+    const kouzuLetters = ['K', 'O', 'U', 'Z', 'U'];
+    let lx = 302;
+    for (const ch of kouzuLetters) {
+      ctx.fillText(ch, lx, 168);
+      lx += ctx.measureText(ch).width + 26;
+    }
+    ctx.restore();
+
+    // Accent horizontal light rule between KOUZU and INDUSTRIES
+    ctx.save();
+    const barGrad = ctx.createLinearGradient(304, 0, 956, 0);
+    barGrad.addColorStop(0, '#38bdf8');
+    barGrad.addColorStop(0.75, '#0ea5e9');
+    barGrad.addColorStop(1, 'rgba(56, 189, 248, 0.08)');
+    ctx.fillStyle = barGrad;
+    if (isEmissive) {
+      ctx.shadowColor = '#38bdf8';
+      ctx.shadowBlur = 10;
+    }
+    ctx.fillRect(304, 188, 650, 4);
+    ctx.restore();
+
+    // Secondary Wordmark: I N D U S T R I E S
+    ctx.save();
+    ctx.font = '600 40px "IBM Plex Sans", "Inter", system-ui, sans-serif';
+    ctx.fillStyle = isEmissive ? '#7dd3fc' : '#93c5fd';
+    if (isEmissive) {
+      ctx.shadowColor = 'rgba(56, 189, 248, 0.75)';
+      ctx.shadowBlur = 12;
+    }
+    const subLetters = 'INDUSTRIES'.split('');
+    let sx = 306;
+    for (const ch of subLetters) {
+      ctx.fillText(ch, sx, 244);
+      sx += ctx.measureText(ch).width + 20;
+    }
+    ctx.restore();
+
+    // Minimal precision architectural division stamp (top-right)
+    ctx.save();
+    ctx.font = '600 18px "IBM Plex Mono", monospace';
+    ctx.fillStyle = isEmissive ? 'rgba(125, 211, 252, 0.65)' : 'rgba(148, 163, 184, 0.75)';
+    ctx.textAlign = 'right';
+    ctx.fillText('SWARM INFRASTRUCTURE // CORE-01', 964, 62);
+    ctx.restore();
+  };
+
+  drawKouzuBrandGraphics(kzAlb, false);
+  drawKouzuBrandGraphics(kzEm, true);
+
+  const kouzuBrandAlbedo = register(kzAlbC, true, 1, 1);
+  kouzuBrandAlbedo.wrapS = THREE.ClampToEdgeWrapping;
+  kouzuBrandAlbedo.wrapT = THREE.ClampToEdgeWrapping;
+
+  const kouzuBrandEmissive = register(kzEmC, true, 1, 1);
+  kouzuBrandEmissive.wrapS = THREE.ClampToEdgeWrapping;
+  kouzuBrandEmissive.wrapT = THREE.ClampToEdgeWrapping;
+
+  // Soft wide elliptical wall-wash glow sprite for authentic backlit concrete halo (zero GPU lights!)
+  const [wgCanvas, wgCtx] = makeCanvas(256, 128);
+  wgCtx.save();
+  wgCtx.translate(128, 64);
+  wgCtx.scale(1.0, 0.52);
+  const wgGrad = wgCtx.createRadialGradient(0, 0, 12, 0, 0, 124);
+  wgGrad.addColorStop(0, 'rgba(125, 211, 252, 0.92)');
+  wgGrad.addColorStop(0.35, 'rgba(56, 189, 248, 0.45)');
+  wgGrad.addColorStop(0.7, 'rgba(14, 165, 233, 0.14)');
+  wgGrad.addColorStop(1, 'rgba(14, 165, 233, 0)');
+  wgCtx.fillStyle = wgGrad;
+  wgCtx.fillRect(-128, -128, 256, 256);
+  wgCtx.restore();
+  const wallGlowHalo = register(wgCanvas, true, 1, 1);
+  wallGlowHalo.wrapS = THREE.ClampToEdgeWrapping;
+  wallGlowHalo.wrapT = THREE.ClampToEdgeWrapping;
+
+  // ============================================================================
+  // 11. SUBTLE DUST MOTE SPRITE & SOFT CONTACT SHADOW
   // ============================================================================
   const [dCanvas, dCtx] = makeCanvas(64, 64);
   const dGrad = dCtx.createRadialGradient(32, 32, 0, 32, 32, 30);
@@ -633,6 +840,9 @@ export function createBunkerTextures(maxAnisotropy: number): BunkerTextureSet {
     cableBraidAlbedo,
     cableBraidBump,
     switchboardFace,
+    kouzuBrandAlbedo,
+    kouzuBrandEmissive,
+    wallGlowHalo,
     dustSprite,
     contactShadow,
     dispose: () => {

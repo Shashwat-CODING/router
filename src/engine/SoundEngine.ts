@@ -656,6 +656,75 @@ export class SoundEngine {
     });
   }
 
+  public playDoorSlide(opening: boolean) {
+    if (!this.enabled || !this.channels.sfx || !this.ctx || !this.sfxBus) return;
+    const ctx = this.ctx;
+    const now = ctx.currentTime;
+
+    // 1. Pneumatic air-lock release hiss
+    const dur = 0.48;
+    const buf = ctx.createBuffer(1, Math.floor(ctx.sampleRate * dur), ctx.sampleRate);
+    const ch = buf.getChannelData(0);
+    for (let i = 0; i < ch.length; i++) {
+      ch[i] = (Math.random() * 2 - 1) * Math.exp(-i / (ch.length * 0.45));
+    }
+    const noise = ctx.createBufferSource();
+    noise.buffer = buf;
+
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.frequency.setValueAtTime(opening ? 1450 : 920, now);
+    filter.frequency.exponentialRampToValueAtTime(opening ? 640 : 420, now + dur);
+    filter.Q.value = 1.6;
+
+    const hissGain = ctx.createGain();
+    hissGain.gain.setValueAtTime(0.001, now);
+    hissGain.gain.linearRampToValueAtTime(0.11, now + 0.04);
+    hissGain.gain.exponentialRampToValueAtTime(0.0001, now + dur);
+
+    noise.connect(filter);
+    filter.connect(hissGain);
+    hissGain.connect(this.sfxBus);
+    noise.start(now);
+    noise.stop(now + dur);
+
+    // 2. Heavy motorized rail hum + crisp access tone
+    const servo = ctx.createOscillator();
+    servo.type = 'sawtooth';
+    servo.frequency.setValueAtTime(opening ? 76 : 94, now);
+    servo.frequency.exponentialRampToValueAtTime(opening ? 104 : 62, now + 0.45);
+
+    const servoLp = ctx.createBiquadFilter();
+    servoLp.type = 'lowpass';
+    servoLp.frequency.value = 240;
+
+    const servoGain = ctx.createGain();
+    servoGain.gain.setValueAtTime(0.001, now);
+    servoGain.gain.linearRampToValueAtTime(0.075, now + 0.08);
+    servoGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.5);
+
+    servo.connect(servoLp);
+    servoLp.connect(servoGain);
+    servoGain.connect(this.sfxBus);
+    servo.start(now);
+    servo.stop(now + 0.52);
+
+    const chime = ctx.createOscillator();
+    chime.type = 'sine';
+    chime.frequency.setValueAtTime(opening ? 660 : 420, now + 0.03);
+    chime.frequency.setValueAtTime(opening ? 880 : 310, now + 0.12);
+
+    const chimeGain = ctx.createGain();
+    chimeGain.gain.setValueAtTime(0.001, now + 0.03);
+    chimeGain.gain.linearRampToValueAtTime(0.07, now + 0.05);
+    chimeGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.34);
+
+    chime.connect(chimeGain);
+    chimeGain.connect(this.sfxBus);
+    chime.start(now + 0.03);
+    chime.stop(now + 0.36);
+  }
+
   public dispose() {
     for (const src of this.activeSources) {
       try {

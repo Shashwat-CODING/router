@@ -1,4 +1,4 @@
-import { FilesetResolver, HandLandmarker, NormalizedLandmark } from '@mediapipe/tasks-vision';
+import type { HandLandmarker, NormalizedLandmark } from '@mediapipe/tasks-vision';
 import { HandGestureType, HandLandmark2D, HandTrackingFrame } from '../types/router';
 
 const MODEL_ASSET_URL =
@@ -98,6 +98,9 @@ export class HandGestureController {
       this.video = video;
 
       if (!this.landmarker) {
+        const { FilesetResolver, HandLandmarker } = await import(
+          '@mediapipe/tasks-vision'
+        );
         const vision = await FilesetResolver.forVisionTasks('/mediapipe/wasm');
         this.landmarker = await HandLandmarker.createFromOptions(vision, {
           baseOptions: {

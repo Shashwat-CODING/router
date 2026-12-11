@@ -33,16 +33,20 @@ export interface BunkerEnvironmentRig {
   switchboardWorldPos: THREE.Vector3;
   rebuildNodeFloorRig: (nodeAngles: number[], ringRadius: number) => void;
   setRoomLightsState: (on: boolean) => void;
+  updateDoor: (shouldOpen: boolean, dt: number) => { openRatio: number; edge: 'opening' | 'closing' | null };
+  getDoorOpenRatio: () => number;
   update: (
     dt: number,
     elapsed: number,
     spikeIntensity: number,
     avgLoad: number,
-    lightsOn: boolean
+    lightsOn: boolean,
+    fanRgbOn: boolean
   ) => void;
 }
 
 const _rgbColor = new THREE.Color();
+const _rgbOffColor = new THREE.Color(0x222832);
 
 /**
  * Computes crisp RGB load-reactive color (Emerald -> Sky/Indigo -> Amber -> Crimson)
@@ -92,15 +96,16 @@ function createRecessedCeilingVentFan(
   flange.position.y = -0.36;
   housing.add(flange);
 
-  // RGB Load-Reactive Shroud Halo Ring
+  // Vivid RGB Shroud Halo Ring + Spinning Hub LED Ring (toggleable ON/OFF)
   const rgbRingMat = new THREE.MeshStandardMaterial({
     color: 0x10b981,
     emissive: 0x10b981,
-    emissiveIntensity: 1.4,
-    roughness: 0.25,
+    emissiveIntensity: 1.75,
+    roughness: 0.2,
+    metalness: 0.14,
   });
   const rgbRing = new THREE.Mesh(
-    new THREE.TorusGeometry(1.82, 0.04, 8, 32),
+    new THREE.TorusGeometry(1.82, 0.068, 8, 32),
     rgbRingMat
   );
   rgbRing.rotation.x = Math.PI / 2;
@@ -136,6 +141,14 @@ function createRecessedCeilingVentFan(
   );
   rotor.add(hub);
 
+  const hubRgbRing = new THREE.Mesh(
+    new THREE.TorusGeometry(0.36, 0.042, 6, 20),
+    rgbRingMat
+  );
+  hubRgbRing.rotation.x = Math.PI / 2;
+  hubRgbRing.position.y = -0.18;
+  rotor.add(hubRgbRing);
+
   for (let b = 0; b < 7; b++) {
     const ba = (b / 7) * Math.PI * 2;
     const holder = new THREE.Group();
@@ -165,7 +178,8 @@ function createRecessedCeilingVentFan(
  */
 export function buildBunkerArchitecture(
   textures: BunkerTextureSet,
-  nodeAngles: number[]
+  nodeAngles: number[],
+  isSoftwareGl = false
 ): BunkerEnvironmentRig {
   const group = new THREE.Group();
   group.name = 'data_hall_architecture';
@@ -176,71 +190,85 @@ export function buildBunkerArchitecture(
   const ceilingOuterAnchors: THREE.Vector3[] = [];
   const overheadLampMats: THREE.MeshStandardMaterial[] = [];
 
-  // Photorealistic matte-satin industrial material palette (zero wet/plastic glare!)
+  // Photorealistic architectural PBR material palette calibrated for HDR PMREM & RectAreaLight reflections
   const concreteMat = new THREE.MeshStandardMaterial({
     map: textures.concreteAlbedo,
     bumpMap: textures.concreteBump,
-    bumpScale: 0.12,
+    bumpScale: 0.14,
     roughnessMap: textures.concreteRoughness,
     color: 0xb2b8bf,
-    roughness: 0.94,
-    metalness: 0.02,
+    roughness: 0.92,
+    metalness: 0.03,
   });
 
   const darkConcreteMat = new THREE.MeshStandardMaterial({
     map: textures.concreteAlbedo,
     bumpMap: textures.concreteBump,
-    bumpScale: 0.1,
+    bumpScale: 0.12,
     color: 0x7b828a,
-    roughness: 0.95,
-    metalness: 0.02,
+    roughness: 0.92,
+    metalness: 0.03,
   });
 
-  const floorMat = new THREE.MeshStandardMaterial({
-    map: textures.floorAlbedo,
-    bumpMap: textures.floorBump,
-    bumpScale: 0.032,
-    roughnessMap: textures.floorRoughness,
-    color: 0xa4acb6,
-    roughness: 0.72,
-    metalness: 0.08,
-  });
+  const floorMat = isSoftwareGl
+    ? new THREE.MeshStandardMaterial({
+        map: textures.floorAlbedo,
+        bumpMap: textures.floorBump,
+        bumpScale: 0.036,
+        roughnessMap: textures.floorRoughness,
+        color: 0xa4acb6,
+        roughness: 0.62,
+        metalness: 0.12,
+      })
+    : new THREE.MeshPhysicalMaterial({
+        map: textures.floorAlbedo,
+        bumpMap: textures.floorBump,
+        bumpScale: 0.038,
+        roughnessMap: textures.floorRoughness,
+        color: 0xa8b0ba,
+        roughness: 0.44,
+        metalness: 0.14,
+        clearcoat: 0.48,
+        clearcoatRoughness: 0.22,
+        reflectivity: 0.72,
+        envMapIntensity: 1.35,
+      });
 
   const charcoalSteelMat = new THREE.MeshStandardMaterial({
     color: 0x1b2026,
-    roughness: 0.62,
-    metalness: 0.55,
-  });
-
-  const galvanizedSteelMat = new THREE.MeshStandardMaterial({
-    color: 0x7c848e,
-    roughness: 0.54,
-    metalness: 0.62,
-  });
-
-  const brushedAlumMat = new THREE.MeshStandardMaterial({
-    color: 0x9aa3ad,
-    roughness: 0.46,
+    roughness: 0.44,
     metalness: 0.68,
   });
 
-  // Realistic satin-matte painted industrial liquid-cooling chiller pipes (clean color, no blinding glare)
+  const galvanizedSteelMat = new THREE.MeshStandardMaterial({
+    color: 0x808994,
+    roughness: 0.42,
+    metalness: 0.74,
+  });
+
+  const brushedAlumMat = new THREE.MeshStandardMaterial({
+    color: 0xa4adb8,
+    roughness: 0.32,
+    metalness: 0.84,
+  });
+
+  // Satin industrial liquid-cooling chiller pipes with crisp specular highlights
   const coldPipeBlueMat = new THREE.MeshStandardMaterial({
-    color: 0x1a568e,
-    roughness: 0.56,
-    metalness: 0.26,
+    color: 0x1a5b96,
+    roughness: 0.38,
+    metalness: 0.36,
   });
 
   const hotPipeRedMat = new THREE.MeshStandardMaterial({
-    color: 0x9a3426,
-    roughness: 0.58,
-    metalness: 0.24,
+    color: 0xa43728,
+    roughness: 0.4,
+    metalness: 0.32,
   });
 
   const insulatedPipeMat = new THREE.MeshStandardMaterial({
-    color: 0x8d959e,
-    roughness: 0.62,
-    metalness: 0.42,
+    color: 0x929aa4,
+    roughness: 0.46,
+    metalness: 0.56,
   });
 
   const valveWheelMat = new THREE.MeshStandardMaterial({
@@ -512,36 +540,329 @@ export function buildBunkerArchitecture(
     }
   }
 
+  // ============================================================================
+  // KOUZU INDUSTRIES BACKLIT ARCHITECTURAL WALL BRANDING (Shared Materials & Builder)
+  // ============================================================================
+  const kouzuFaceMat = new THREE.MeshStandardMaterial({
+    map: textures.kouzuBrandAlbedo,
+    emissive: 0xffffff,
+    emissiveMap: textures.kouzuBrandEmissive,
+    emissiveIntensity: 1.55,
+    roughness: 0.28,
+    metalness: 0.52,
+  });
+
+  const kouzuLedBarMat = new THREE.MeshStandardMaterial({
+    color: 0xe0f2fe,
+    emissive: 0x38bdf8,
+    emissiveIntensity: 2.1,
+    roughness: 0.16,
+    metalness: 0.1,
+  });
+
+  const kouzuWallHaloMat = new THREE.MeshBasicMaterial({
+    map: textures.wallGlowHalo,
+    color: 0x7dd3fc,
+    transparent: true,
+    opacity: 0.52,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    polygonOffset: true,
+    polygonOffsetFactor: -1,
+    polygonOffsetUnits: -1,
+  });
+
+  const buildKouzuCenterWallSign = (width: number, height: number): THREE.Group => {
+    const signGroup = new THREE.Group();
+
+    // Soft architectural backlit wall-wash halo projected onto the concrete wall behind the sign
+    const haloPlane = new THREE.Mesh(
+      new THREE.PlaneGeometry(width * 1.48, height * 1.95),
+      kouzuWallHaloMat
+    );
+    haloPlane.position.z = 0.04;
+    signGroup.add(haloPlane);
+
+    // Sculpted beveled rounded architectural dark titanium fascia chassis (zero sharp blocky box!)
+    const hw = width * 0.5;
+    const hh = height * 0.5;
+    const r = 0.22;
+    const shape = new THREE.Shape();
+    shape.moveTo(-hw + r, -hh);
+    shape.lineTo(hw - r, -hh);
+    shape.quadraticCurveTo(hw, -hh, hw, -hh + r);
+    shape.lineTo(hw, hh - r);
+    shape.quadraticCurveTo(hw, hh, hw - r, hh);
+    shape.lineTo(-hw + r, hh);
+    shape.quadraticCurveTo(-hw, hh, -hw, hh - r);
+    shape.lineTo(-hw, -hh + r);
+    shape.quadraticCurveTo(-hw, -hh, -hw + r, -hh);
+
+    const chassisGeo = new THREE.ExtrudeGeometry(shape, {
+      depth: 0.24,
+      bevelEnabled: true,
+      bevelThickness: 0.06,
+      bevelSize: 0.06,
+      bevelSegments: 3,
+      curveSegments: 8,
+    });
+    chassisGeo.translate(0, 0, -0.12);
+    const chassis = new THREE.Mesh(chassisGeo, charcoalSteelMat);
+    chassis.position.z = 0.44;
+    chassis.castShadow = true;
+    chassis.receiveShadow = true;
+    signGroup.add(chassis);
+
+    // Brushed aluminum architectural standoff cylinders anchoring floating sign to concrete wall
+    const standoffGeo = new THREE.CylinderGeometry(0.11, 0.14, 0.44, 12);
+    standoffGeo.rotateX(Math.PI / 2);
+    for (const sx of [-width * 0.36, width * 0.36]) {
+      for (const sy of [-height * 0.32, height * 0.32]) {
+        const post = new THREE.Mesh(standoffGeo, brushedAlumMat);
+        post.position.set(sx, sy, 0.2);
+        signGroup.add(post);
+      }
+    }
+
+    // Recessed glowing perimeter diffuser halo bar (top & bottom light rails + sculpted metallic endcaps)
+    const railGeo = new THREE.CapsuleGeometry(0.046, width - 0.56, 5, 10);
+    railGeo.rotateZ(Math.PI / 2);
+    const trimGeo = new THREE.CylinderGeometry(0.075, 0.075, height + 0.04, 10);
+    for (const ry of [hh + 0.11, -hh - 0.11]) {
+      const ledRail = new THREE.Mesh(railGeo, kouzuLedBarMat);
+      ledRail.position.set(0, ry, 0.48);
+      signGroup.add(ledRail);
+    }
+    for (const rx of [-hw - 0.1, hw + 0.1]) {
+      const sideCap = new THREE.Mesh(trimGeo, brushedAlumMat);
+      sideCap.position.set(rx, 0, 0.45);
+      signGroup.add(sideCap);
+    }
+
+    // Illuminated KOUZU INDUSTRIES high-DPI fascia faceplate
+    const faceMesh = new THREE.Mesh(
+      new THREE.PlaneGeometry(width - 0.18, height - 0.16),
+      kouzuFaceMat
+    );
+    faceMesh.position.z = 0.635;
+    signGroup.add(faceMesh);
+
+    return signGroup;
+  };
+
+  // Dual motorized blast door refs for proximity sliding
+  let doorLeftLeaf: THREE.Group | null = null;
+  let doorRightLeaf: THREE.Group | null = null;
+  let doorLockWheel: THREE.Mesh | null = null;
+  let doorBeaconMat: THREE.MeshStandardMaterial | null = null;
+  let doorOpenRatio = 0;
+  let doorTargetOpen = false;
+
   for (let i = 0; i < sides; i++) {
     const faceAngle = (i / sides) * Math.PI * 2;
     const wallGroup = new THREE.Group();
     wallGroup.rotation.y = -faceAngle;
 
-    const wallMesh = new THREE.Mesh(
-      new THREE.BoxGeometry(wallWidth, BUNKER_CEILING_Y, 1.0),
-      concreteMat
-    );
-    wallMesh.position.set(0, BUNKER_CEILING_Y * 0.5, -apothem - 0.5);
-    wallMesh.receiveShadow = true;
-    wallGroup.add(wallMesh);
+    if (i === 0) {
+      // Side 0 (North): Real Walk-Through Security Portal (7.1m wide x 7.0m tall) -> Utility Hallway & DB Vault!
+      const portalW = 7.1;
+      const portalH = 7.0;
+      const sideWallW = (wallWidth - portalW) * 0.5;
+      const sideOffsetX = portalW * 0.5 + sideWallW * 0.5;
 
-    // Concrete base bumper + subtle recessed floor-edge perimeter safety guide light (gorgeous in dark mode!)
-    const kickCurb = new THREE.Mesh(
-      new THREE.BoxGeometry(wallWidth - 1.6, 0.85, 0.65),
-      darkConcreteMat
-    );
-    kickCurb.position.set(0, 0.425, -apothem + 0.3);
-    kickCurb.receiveShadow = true;
-    wallGroup.add(kickCurb);
+      for (const sideSign of [-1, 1]) {
+        const sideWall = new THREE.Mesh(
+          new THREE.BoxGeometry(sideWallW, BUNKER_CEILING_Y, 1.0),
+          concreteMat
+        );
+        sideWall.position.set(sideSign * sideOffsetX, BUNKER_CEILING_Y * 0.5, -apothem - 0.5);
+        sideWall.receiveShadow = true;
+        wallGroup.add(sideWall);
 
-    const floorGuideLight = new THREE.Mesh(
-      new THREE.BoxGeometry(wallWidth - 4.4, 0.055, 0.06),
-      emergencyStripMat
-    );
-    floorGuideLight.position.set(0, 0.16, -apothem + 0.64);
-    wallGroup.add(floorGuideLight);
+        // Split base kick curb & safety guide strip clear of the portal walkway
+        const curbW = sideWallW - 0.9;
+        const sideCurb = new THREE.Mesh(
+          new THREE.BoxGeometry(curbW, 0.85, 0.65),
+          darkConcreteMat
+        );
+        sideCurb.position.set(sideSign * (portalW * 0.5 + curbW * 0.5 + 0.1), 0.425, -apothem + 0.3);
+        sideCurb.receiveShadow = true;
+        wallGroup.add(sideCurb);
 
-    // Mezzanine inspection catwalk with galvanized safety rails (y = 9.8)
+        const sideGuide = new THREE.Mesh(
+          new THREE.BoxGeometry(Math.max(1.2, curbW - 1.4), 0.055, 0.06),
+          emergencyStripMat
+        );
+        sideGuide.position.set(sideSign * (portalW * 0.5 + curbW * 0.5 + 0.1), 0.16, -apothem + 0.64);
+        wallGroup.add(sideGuide);
+      }
+
+      const headerH = BUNKER_CEILING_Y - portalH;
+      const headerWall = new THREE.Mesh(
+        new THREE.BoxGeometry(portalW, headerH, 1.0),
+        concreteMat
+      );
+      headerWall.position.set(0, portalH + headerH * 0.5, -apothem - 0.5);
+      headerWall.receiveShadow = true;
+      wallGroup.add(headerWall);
+
+      // Flush recessed steel threshold plate across the portal floor
+      const thresholdPlate = new THREE.Mesh(
+        new THREE.BoxGeometry(portalW + 0.4, 0.04, 1.4),
+        charcoalSteelMat
+      );
+      thresholdPlate.position.set(0, 0.012, -apothem - 0.1);
+      thresholdPlate.receiveShadow = true;
+      wallGroup.add(thresholdPlate);
+
+      // Heavy Industrial Door Frame Posts + Overhead Track Header + Cable Pass-Through Bulkhead
+      for (const sideSign of [-1, 1]) {
+        const jamb = new THREE.Mesh(
+          new THREE.BoxGeometry(0.65, portalH + 0.4, 1.45),
+          charcoalSteelMat
+        );
+        jamb.position.set(sideSign * (portalW * 0.5 + 0.3), (portalH + 0.4) * 0.5, -apothem - 0.12);
+        jamb.castShadow = true;
+        jamb.receiveShadow = true;
+        wallGroup.add(jamb);
+
+        const jambTrim = new THREE.Mesh(
+          new THREE.BoxGeometry(0.16, portalH, 1.52),
+          brushedAlumMat
+        );
+        jambTrim.position.set(sideSign * (portalW * 0.5 + 0.02), portalH * 0.5, -apothem - 0.12);
+        wallGroup.add(jambTrim);
+      }
+
+      const lintel = new THREE.Mesh(
+        new THREE.BoxGeometry(portalW + 1.5, 0.85, 1.55),
+        charcoalSteelMat
+      );
+      lintel.position.set(0, portalH + 0.35, -apothem - 0.12);
+      lintel.castShadow = true;
+      wallGroup.add(lintel);
+
+      // Overhead upper/lower horizontal sliding guide rails
+      const upperRail = new THREE.Mesh(
+        new THREE.BoxGeometry(portalW + 7.2, 0.22, 0.36),
+        brushedAlumMat
+      );
+      upperRail.position.set(0, portalH - 0.02, -apothem + 0.42);
+      wallGroup.add(upperRail);
+
+      // Dual Motorized Sliding Armored Blast Door Leaves (slide apart ±3.5m into wall pockets)
+      const leafMat = new THREE.MeshStandardMaterial({
+        map: textures.blastDoorAlbedo,
+        bumpMap: textures.blastDoorBump,
+        bumpScale: 0.08,
+        roughness: 0.42,
+        metalness: 0.76,
+      });
+
+      for (const sideSign of [-1, 1]) {
+        const leafGroup = new THREE.Group();
+        leafGroup.position.set(sideSign * 1.78, 3.44, -apothem + 0.12);
+
+        const leafPanel = new THREE.Mesh(
+          new THREE.BoxGeometry(3.56, 6.84, 0.42),
+          leafMat
+        );
+        leafPanel.castShadow = true;
+        leafPanel.receiveShadow = true;
+        leafGroup.add(leafPanel);
+
+        // Reinforced steel edge rib + safety chevron bumper on meeting seam
+        const edgeSeal = new THREE.Mesh(
+          new THREE.BoxGeometry(0.14, 6.86, 0.48),
+          hazardMat
+        );
+        edgeSeal.position.set(-sideSign * 1.71, 0, 0);
+        leafGroup.add(edgeSeal);
+
+        // Recessed heavy horizontal armor brace + pneumatic carriage rail
+        const midBrace = new THREE.Mesh(
+          new THREE.BoxGeometry(3.2, 0.38, 0.52),
+          charcoalSteelMat
+        );
+        midBrace.position.set(0, -0.35, 0);
+        leafGroup.add(midBrace);
+
+        // Viewport slit with armored glass tint
+        const slitFrame = new THREE.Mesh(
+          new THREE.BoxGeometry(0.76, 1.35, 0.5),
+          brushedAlumMat
+        );
+        slitFrame.position.set(-sideSign * 0.72, 0.95, 0);
+        leafGroup.add(slitFrame);
+
+        const slitGlass = new THREE.Mesh(
+          new THREE.BoxGeometry(0.54, 1.12, 0.53),
+          new THREE.MeshStandardMaterial({
+            color: 0x0f172a,
+            emissive: 0x0ea5e9,
+            emissiveIntensity: 0.28,
+            roughness: 0.1,
+            metalness: 0.85,
+          })
+        );
+        slitGlass.position.set(-sideSign * 0.72, 0.95, 0);
+        leafGroup.add(slitGlass);
+
+        if (sideSign === 1) {
+          const lockWheel = new THREE.Mesh(
+            new THREE.TorusGeometry(0.46, 0.06, 8, 18),
+            brushedAlumMat
+          );
+          lockWheel.position.set(-0.85, -0.35, 0.34);
+          leafGroup.add(lockWheel);
+          doorLockWheel = lockWheel;
+          doorRightLeaf = leafGroup;
+        } else {
+          doorLeftLeaf = leafGroup;
+        }
+        wallGroup.add(leafGroup);
+      }
+
+      // Overhead Dual-State Proximity Door Status Beacon (Amber = Closed, Emerald = Open)
+      doorBeaconMat = new THREE.MeshStandardMaterial({
+        color: 0xf59e0b,
+        emissive: 0xf59e0b,
+        emissiveIntensity: 1.8,
+        roughness: 0.25,
+      });
+      const exitStrip = new THREE.Mesh(
+        new THREE.BoxGeometry(3.2, 0.22, 0.28),
+        doorBeaconMat
+      );
+      exitStrip.position.set(0, portalH + 0.38, -apothem + 0.68);
+      wallGroup.add(exitStrip);
+    } else {
+      const wallMesh = new THREE.Mesh(
+        new THREE.BoxGeometry(wallWidth, BUNKER_CEILING_Y, 1.0),
+        concreteMat
+      );
+      wallMesh.position.set(0, BUNKER_CEILING_Y * 0.5, -apothem - 0.5);
+      wallMesh.receiveShadow = true;
+      wallGroup.add(wallMesh);
+
+      // Concrete base bumper + subtle recessed floor-edge perimeter safety guide light (gorgeous in dark mode!)
+      const kickCurb = new THREE.Mesh(
+        new THREE.BoxGeometry(wallWidth - 1.6, 0.85, 0.65),
+        darkConcreteMat
+      );
+      kickCurb.position.set(0, 0.425, -apothem + 0.3);
+      kickCurb.receiveShadow = true;
+      wallGroup.add(kickCurb);
+
+      const floorGuideLight = new THREE.Mesh(
+        new THREE.BoxGeometry(wallWidth - 4.4, 0.055, 0.06),
+        emergencyStripMat
+      );
+      floorGuideLight.position.set(0, 0.16, -apothem + 0.64);
+      wallGroup.add(floorGuideLight);
+    }
+
+    // Mezzanine inspection catwalk with galvanized safety rails (y = 9.8 — clears 7.0m North portal cleanly!)
     const catwalkDeck = new THREE.Mesh(
       new THREE.BoxGeometry(wallWidth - 1.8, 0.2, 1.75),
       charcoalSteelMat
@@ -565,47 +886,14 @@ export function buildBunkerArchitecture(
       wallGroup.add(post);
     }
 
-    // Side 0: Reinforced Data-Hall Security Blast Door
     if (i === 0) {
-      const doorFrame = new THREE.Mesh(
-        new THREE.BoxGeometry(8.2, 7.4, 1.0),
-        charcoalSteelMat
-      );
-      doorFrame.position.set(0, 3.7, -apothem + 0.42);
-      wallGroup.add(doorFrame);
-
-      const doorLeaf = new THREE.Mesh(
-        new THREE.BoxGeometry(6.9, 6.5, 0.45),
-        new THREE.MeshStandardMaterial({
-          map: textures.blastDoorAlbedo,
-          bumpMap: textures.blastDoorBump,
-          bumpScale: 0.08,
-          roughness: 0.44,
-          metalness: 0.72,
-        })
-      );
-      doorLeaf.position.set(0, 3.3, -apothem + 0.74);
-      wallGroup.add(doorLeaf);
-
-      const lockWheel = new THREE.Mesh(
-        new THREE.TorusGeometry(0.5, 0.065, 8, 18),
-        brushedAlumMat
-      );
-      lockWheel.position.set(0.95, 2.9, -apothem + 1.05);
-      wallGroup.add(lockWheel);
-
-      const exitStrip = new THREE.Mesh(
-        new THREE.BoxGeometry(2.6, 0.22, 0.25),
-        emergencyStripMat
-      );
-      exitStrip.position.set(0, 7.05, -apothem + 0.94);
-      wallGroup.add(exitStrip);
+      // North wall header signage above portal: DB VAULT CORRIDOR indicator strip
     } else if (i % 2 === 1) {
-      // Visible Vertical Industrial Chiller Manifold Standpipes with Pressure Valves!
+      // Visible Vertical Industrial Chiller Manifold Standpipes framing the center KOUZU wall branding!
       for (const [px, pMat] of [
-        [-2.8, coldPipeBlueMat],
-        [-2.05, hotPipeRedMat],
-        [2.6, insulatedPipeMat],
+        [-7.05, coldPipeBlueMat],
+        [-6.3, hotPipeRedMat],
+        [-5.55, insulatedPipeMat],
       ] as Array<[number, THREE.Material]>) {
         const pipe = new THREE.Mesh(
           new THREE.CylinderGeometry(0.22, 0.22, BUNKER_CEILING_Y, 12),
@@ -624,7 +912,7 @@ export function buildBunkerArchitecture(
           collar.position.set(px, cy, -apothem + 0.55);
           wallGroup.add(collar);
         }
-        if (px < 0) {
+        if (px < -6.0) {
           const wheel = new THREE.Mesh(
             new THREE.TorusGeometry(0.26, 0.04, 8, 14),
             valveWheelMat
@@ -655,12 +943,17 @@ export function buildBunkerArchitecture(
         }
       }
 
+      // Hero Illuminated KOUZU INDUSTRIES Architectural Branding dead-center on the wall (y = 5.45)!
+      const heroKouzuSign = buildKouzuCenterWallSign(9.4, 2.95);
+      heroKouzuSign.position.set(0, 5.45, -apothem + 0.04);
+      wallGroup.add(heroKouzuSign);
+
       // Heavy wall-standing UPS / Power Distribution Cabinet (PDU) with status LEDs & steel conduit riser!
       const pduCab = new THREE.Mesh(
         new THREE.BoxGeometry(2.15, 3.9, 1.05),
         charcoalSteelMat
       );
-      pduCab.position.set(5.4, 1.95, -apothem + 1.15);
+      pduCab.position.set(6.7, 1.95, -apothem + 1.15);
       pduCab.castShadow = true;
       pduCab.receiveShadow = true;
       wallGroup.add(pduCab);
@@ -669,7 +962,7 @@ export function buildBunkerArchitecture(
         new THREE.BoxGeometry(2.22, 0.12, 1.12),
         brushedAlumMat
       );
-      pduTrim.position.set(5.4, 3.92, -apothem + 1.15);
+      pduTrim.position.set(6.7, 3.92, -apothem + 1.15);
       wallGroup.add(pduTrim);
 
       const pduLed = new THREE.Mesh(
@@ -681,10 +974,10 @@ export function buildBunkerArchitecture(
           roughness: 0.25,
         })
       );
-      pduLed.position.set(5.4, 3.42, -apothem + 1.69);
+      pduLed.position.set(6.7, 3.42, -apothem + 1.69);
       wallGroup.add(pduLed);
 
-      for (const cx of [5.0, 5.8]) {
+      for (const cx of [6.3, 7.1]) {
         const pduConduit = new THREE.Mesh(
           new THREE.CylinderGeometry(0.08, 0.08, BUNKER_CEILING_Y - 4.0, 8),
           galvanizedSteelMat
@@ -1147,7 +1440,8 @@ export function buildBunkerArchitecture(
     elapsed: number,
     spikeIntensity: number,
     avgLoad: number,
-    lightsOn: boolean
+    lightsOn: boolean,
+    fanRgbOn: boolean
   ) => {
     // Smoothly flip the 3D physical wall breaker lever
     breakerPivot.rotation.x = THREE.MathUtils.damp(
@@ -1168,19 +1462,52 @@ export function buildBunkerArchitecture(
       );
     }
 
-    // Ceiling HVAC turbines spin with true inertia + load-reactive RGB rings (controlled spike speed)
-    const targetRpm = 2.4 + (avgLoad / 100) * 3.4 + spikeIntensity * 2.0;
-    computeLoadRgbColor(
-      Math.min(100, avgLoad + spikeIntensity * 35),
-      true,
-      _rgbColor
+    // Smooth architectural backlit pulse on KOUZU INDUSTRIES center wall signage (glows richly in dark mode too!)
+    const brandBreath = 0.5 + 0.5 * Math.sin(elapsed * 1.45);
+    const targetBrandFace = (lightsOn ? 1.48 : 1.85) + brandBreath * 0.18 + spikeIntensity * 0.22;
+    const targetBrandBar = (lightsOn ? 1.95 : 2.45) + brandBreath * 0.28 + spikeIntensity * 0.35;
+    const targetHaloOpacity = (lightsOn ? 0.42 : 0.68) + brandBreath * 0.08;
+    kouzuFaceMat.emissiveIntensity = THREE.MathUtils.damp(
+      kouzuFaceMat.emissiveIntensity,
+      targetBrandFace,
+      6,
+      dt
     );
+    kouzuLedBarMat.emissiveIntensity = THREE.MathUtils.damp(
+      kouzuLedBarMat.emissiveIntensity,
+      targetBrandBar,
+      6,
+      dt
+    );
+    kouzuWallHaloMat.opacity = THREE.MathUtils.damp(
+      kouzuWallHaloMat.opacity,
+      targetHaloOpacity,
+      6,
+      dt
+    );
+
+    // Ceiling HVAC turbines spin with true inertia + animated RGB spectrum halo rings (ON/OFF toggleable)
+    const targetRpm = 2.4 + (avgLoad / 100) * 3.4 + spikeIntensity * 2.0;
+    const rgbCycleSpeed = 0.14 + (avgLoad / 100) * 0.1 + spikeIntensity * 0.14;
+    const targetEmissive = fanRgbOn ? 1.75 + spikeIntensity * 0.55 : 0.0;
     for (let i = 0; i < turbines.length; i++) {
       const t = turbines[i];
       t.currentSpeed = THREE.MathUtils.damp(t.currentSpeed, targetRpm, 1.5, dt);
       t.rotor.rotation.y += dt * t.currentSpeed * t.dir;
-      t.rgbRingMat.color.lerp(_rgbColor, Math.min(1, dt * 6));
-      t.rgbRingMat.emissive.lerp(_rgbColor, Math.min(1, dt * 6));
+      if (fanRgbOn) {
+        _rgbColor.setHSL((elapsed * rgbCycleSpeed + i * 0.25) % 1, 0.94, 0.55);
+        t.rgbRingMat.color.lerp(_rgbColor, Math.min(1, dt * 8));
+        t.rgbRingMat.emissive.lerp(_rgbColor, Math.min(1, dt * 8));
+      } else {
+        t.rgbRingMat.color.lerp(_rgbOffColor, Math.min(1, dt * 10));
+        t.rgbRingMat.emissive.lerp(_rgbOffColor, Math.min(1, dt * 10));
+      }
+      t.rgbRingMat.emissiveIntensity = THREE.MathUtils.damp(
+        t.rgbRingMat.emissiveIntensity,
+        targetEmissive,
+        9,
+        dt
+      );
     }
 
     // Drift subtle dust motes
@@ -1203,6 +1530,37 @@ export function buildBunkerArchitecture(
     posAttr.needsUpdate = true;
   };
 
+  const updateDoor = (
+    shouldOpen: boolean,
+    dt: number
+  ): { openRatio: number; edge: 'opening' | 'closing' | null } => {
+    let edge: 'opening' | 'closing' | null = null;
+    if (shouldOpen !== doorTargetOpen) {
+      doorTargetOpen = shouldOpen;
+      edge = shouldOpen ? 'opening' : 'closing';
+    }
+
+    const targetRatio = shouldOpen ? 1 : 0;
+    doorOpenRatio = THREE.MathUtils.damp(doorOpenRatio, targetRatio, 4.6, dt);
+
+    const slideOffset = doorOpenRatio * 3.48;
+    if (doorLeftLeaf) {
+      doorLeftLeaf.position.x = -1.78 - slideOffset;
+    }
+    if (doorRightLeaf) {
+      doorRightLeaf.position.x = 1.78 + slideOffset;
+    }
+    if (doorLockWheel) {
+      doorLockWheel.rotation.z = -doorOpenRatio * Math.PI * 1.4;
+    }
+    if (doorBeaconMat) {
+      const targetHex = shouldOpen ? 0x10b981 : 0xf59e0b;
+      doorBeaconMat.color.lerp(_rgbColor.setHex(targetHex), Math.min(1, dt * 8));
+      doorBeaconMat.emissive.lerp(_rgbColor, Math.min(1, dt * 8));
+    }
+    return { openRatio: doorOpenRatio, edge };
+  };
+
   return {
     group,
     exhaustFans,
@@ -1212,6 +1570,8 @@ export function buildBunkerArchitecture(
     switchboardWorldPos,
     rebuildNodeFloorRig,
     setRoomLightsState,
+    updateDoor,
+    getDoorOpenRatio: () => doorOpenRatio,
     update,
   };
 }

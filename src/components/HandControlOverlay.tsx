@@ -1,5 +1,12 @@
 import { useEffect, useRef } from 'react';
 import { HandGestureType, HandTrackingFrame, HandTrackingStatus } from '../types/router';
+import { cn } from '../lib/utils';
+import { Alert, AlertDescription } from './ui/alert';
+import { Badge } from './ui/badge';
+import { Button } from './ui/button';
+import { Card, CardFooter, CardHeader } from './ui/card';
+import { AlertFill, CloseFill, HandFill } from './ui/filled-icons';
+import { Progress } from './ui/progress';
 
 interface HandControlOverlayProps {
   status: HandTrackingStatus;
@@ -57,7 +64,7 @@ export function HandControlOverlay({
 
     const w = canvas.width;
     const h = canvas.height;
-    ctx.fillStyle = '#000000';
+    ctx.fillStyle = '#06090f';
     ctx.fillRect(0, 0, w, h);
 
     // Subtle radar coordinate lines
@@ -165,24 +172,28 @@ export function HandControlOverlay({
     <>
       {/* Two-Hand Live Zoom Indicator Bar */}
       {status === 'active' && frame.detected && frame.gesture === 'two-hand-zoom' && (
-        <div className="fixed top-20 left-1/2 -translate-x-1/2 z-30 pointer-events-none px-4 py-1.5 rounded-lg bg-black/90 border border-amber-400/50 flex items-center gap-3 font-mono text-xs text-amber-200">
-          <span>TWO-HAND ZOOM</span>
-          <div className="w-28 h-1.5 rounded-full bg-slate-800 overflow-hidden">
-            <div
-              className="h-full bg-amber-400 transition-all duration-75"
-              style={{ width: `${Math.round(frame.twoHandSpread * 100)}%` }}
-            />
-          </div>
-          <span className="text-[11px] text-slate-300">
-            {frame.zoomDelta > 0.002 ? 'Zooming In' : frame.zoomDelta < -0.002 ? 'Zooming Out' : 'Hold Spread'}
+        <div className="pointer-events-none fixed top-20 left-1/2 z-30 flex -translate-x-1/2 items-center gap-3 rounded-xl border border-warning/45 bg-popover/85 px-4 py-2 font-mono text-xs text-warning-foreground shadow-xl backdrop-blur-xl">
+          <span className="font-semibold">TWO-HAND ZOOM</span>
+          <Progress
+            value={Math.round(frame.twoHandSpread * 100)}
+            aria-label="Two-hand zoom spread"
+            className="w-28"
+            indicatorClassName="bg-warning"
+          />
+          <span className="text-[11px] text-foreground/85">
+            {frame.zoomDelta > 0.002
+              ? 'Zooming In'
+              : frame.zoomDelta < -0.002
+                ? 'Zooming Out'
+                : 'Hold Spread'}
           </span>
         </div>
       )}
 
-      {/* Holographic Fingertip Targeting Reticle (works on both 3D Servers & Control Panel UI) */}
+      {/* Holographic Fingertip Targeting Reticle */}
       {showReticle && (
         <div
-          className="fixed top-0 left-0 z-40 pointer-events-none"
+          className="pointer-events-none fixed top-0 left-0 z-40"
           style={{
             transform: `translate3d(${reticleX * 100}vw, ${reticleY * 100}vh, 0) translate(-50%, -50%)`,
           }}
@@ -224,7 +235,17 @@ export function HandControlOverlay({
               <circle
                 cx="28"
                 cy="28"
-                r={handClickFlash ? 5 : isOverUi ? 4 : frame.pinchTapPending ? 4.2 : isLocked ? 3.5 : 2.5}
+                r={
+                  handClickFlash
+                    ? 5
+                    : isOverUi
+                      ? 4
+                      : frame.pinchTapPending
+                        ? 4.2
+                        : isLocked
+                          ? 3.5
+                          : 2.5
+                }
                 fill={
                   handClickFlash
                     ? '#fbbf24'
@@ -242,15 +263,15 @@ export function HandControlOverlay({
             </svg>
 
             <div
-              className={`absolute ${
-                reticleY > 0.78 ? '-top-8' : 'top-14'
-              } left-1/2 -translate-x-1/2 px-2.5 py-0.5 rounded bg-black/92 border font-mono text-[10px] whitespace-nowrap ${
+              className={cn(
+                'absolute left-1/2 -translate-x-1/2 whitespace-nowrap rounded-md border bg-popover/92 px-2.5 py-0.5 font-mono text-[10px] shadow-lg backdrop-blur-xl',
+                reticleY > 0.78 ? '-top-8' : 'top-14',
                 isOverUi
-                  ? 'border-emerald-400/75 text-emerald-200'
+                  ? 'border-success/70 text-success-foreground'
                   : frame.pinchTapPending
-                    ? 'border-amber-400/75 text-amber-200'
-                    : 'border-blue-400/40 text-blue-100'
-              }`}
+                    ? 'border-warning/70 text-warning-foreground'
+                    : 'border-info/45 text-info-foreground'
+              )}
             >
               {isOverUi
                 ? hoveredUiIsSlider
@@ -270,54 +291,71 @@ export function HandControlOverlay({
         </div>
       )}
 
-      {/* Compact Bottom-Right Dual-Hand Skeletal Radar */}
-      <div
+      {/* Compact Bottom-Right Dual-Hand Skeletal Radar Card */}
+      <Card
         data-hand-ui="true"
-        className="fixed bottom-4 right-4 z-20 w-56 rounded-xl bg-black/94 border border-slate-800 overflow-hidden pointer-events-auto"
+        className="pointer-events-auto fixed right-4 bottom-3 z-20 w-56 overflow-hidden border-border/95 bg-popover/76 shadow-2xl"
       >
-        <div className="px-3 py-1.5 border-b border-slate-800/90 flex items-center justify-between gap-2">
-          <span className="font-mono text-[11px] font-medium text-blue-300 truncate">
-            {status === 'initializing'
-              ? 'Starting Camera...'
-              : status === 'error'
-                ? 'Camera Error'
-                : `Hand Radar (${frame.handCount}/2)`}
-          </span>
-          <button
-            type="button"
+        <CardHeader className="border-b border-border px-2.5 py-1.5">
+          <div className="flex min-w-0 items-center gap-1.5">
+            <HandFill className="size-3 shrink-0 text-sky-400" />
+            <span className="truncate font-mono text-[11px] font-medium text-foreground">
+              {status === 'initializing'
+                ? 'Starting Camera...'
+                : status === 'error'
+                  ? 'Camera Error'
+                  : 'Hand Radar'}
+            </span>
+            {status === 'active' && (
+              <Badge variant="info" size="sm" className="font-mono tabular-nums">
+                {frame.handCount}/2
+              </Badge>
+            )}
+          </div>
+          <Button
+            variant="secondary"
+            size="xs"
             onClick={onStop}
             aria-label="Turn Hand Control Off"
-            className="text-[11px] text-slate-400 hover:text-white cursor-pointer whitespace-nowrap px-1.5 py-0.5 rounded"
+            className="h-5 px-1.5 text-[10.5px]"
           >
-            Off
-          </button>
-        </div>
+            <CloseFill className="size-2.5" />
+            <span>Off</span>
+          </Button>
+        </CardHeader>
 
         {status === 'error' ? (
-          <div className="p-3 text-[11px] text-rose-300 leading-relaxed">
-            {errorMessage || 'Unable to access webcam.'}
+          <div className="p-2.5">
+            <Alert variant="error" className="px-2.5 py-2">
+              <AlertFill className="size-3.5" />
+              <AlertDescription className="text-[11px]">
+                {errorMessage || 'Unable to access webcam.'}
+              </AlertDescription>
+            </Alert>
           </div>
         ) : (
           <>
-            <div className="relative w-full h-28 bg-black">
+            <div className="relative h-28 w-full bg-black/80">
               <canvas
                 ref={skeletonCanvasRef}
                 width={224}
                 height={112}
-                className="w-full h-full block"
+                className="block size-full"
               />
               {status === 'initializing' && (
-                <div className="absolute inset-0 flex items-center justify-center bg-black/85 text-[11px] text-slate-300 font-mono">
+                <div className="absolute inset-0 flex items-center justify-center bg-background/85 font-mono text-[11px] text-muted-foreground backdrop-blur-xs">
                   Loading 2-hand model...
                 </div>
               )}
             </div>
-            <div className="px-3 py-1.5 border-t border-slate-800/90 text-[11px] font-mono text-slate-200 truncate">
-              {hoveredUiLabel ? `UI Target · ${hoveredUiLabel}` : GESTURE_LABELS[frame.gesture]}
-            </div>
+            <CardFooter className="px-2.5 py-1.5">
+              <span className="truncate font-mono text-[10.5px] text-foreground/90">
+                {hoveredUiLabel ? `UI Target · ${hoveredUiLabel}` : GESTURE_LABELS[frame.gesture]}
+              </span>
+            </CardFooter>
           </>
         )}
-      </div>
+      </Card>
     </>
   );
 }
