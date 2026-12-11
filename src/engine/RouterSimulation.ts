@@ -296,6 +296,17 @@ export class RouterSimulation {
         node.idSharePct = Number(inst.id_share_pct) || 0;
         node.inQueue = Number(inst.in_queue) || 0;
         node.online = inst.health === 'online';
+        // Recompute status on every frame, not just on topology changes, so a node that
+        // goes down/paused between topology updates is reflected immediately.
+        if (!node.online) {
+          this.targetNodeLoads.set(node.id, 0);
+        }
+        node.status = computeRealNodeStatus(
+          node.online,
+          node.paused,
+          node.takesNewWork,
+          node.load
+        );
       }
     }
 
@@ -514,13 +525,20 @@ export class RouterSimulation {
     if (!this.paused) {
       // 1. Release real staggered routing events onto their exact target fiber-optic cables!
       let released = 0;
+      let inspected = 0;
       const maxPerFrame = 5;
+      // Items addressed to offline nodes are dropped without being emitted, so bound the
+      // number inspected per frame too: otherwise a burst aimed at a downed node would
+      // drain the entire queue in one frame.
+      const maxInspectedPerFrame = 24;
       while (
         this.dispatchQueue.length > 0 &&
         this.dispatchQueue[0].releaseAt <= nowMs &&
-        released < maxPerFrame
+        released < maxPerFrame &&
+        inspected < maxInspectedPerFrame
       ) {
         const item = this.dispatchQueue.shift()!;
+        inspected++;
         const targetIdx = this.nodes.findIndex((n) => n.id === item.targetNodeId);
         if (targetIdx !== -1 && this.nodes[targetIdx].online) {
           events.push({

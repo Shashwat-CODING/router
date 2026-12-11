@@ -28,7 +28,26 @@ export interface DbShardNodeState {
   tempC: number;
   activeQueries: number;
   replicationLagMs: number;
+  /** Availability zone the shard runs in, e.g. "ap-south-1a". */
+  region: string;
+  /** Storage engine family powering this shard. */
+  engine: DbShardEngine;
+  /** Exact engine build string, e.g. "16.4". */
+  version: string;
+  /** Seconds since the shard process last restarted. */
+  uptimeSec: number;
+  /** Open client connections currently held by the shard. */
+  connections: number;
+  /** Sustained read throughput in MB/s. */
+  readMBps: number;
+  /** Sustained write throughput in MB/s. */
+  writeMBps: number;
+  /** ISO-8601 timestamp of the last completed backup/snapshot. */
+  lastBackupAt: string;
 }
+
+/** Storage engine families used by the DB vault shards. */
+export type DbShardEngine = 'postgres-16' | 'scylla-5' | 'clickhouse-24';
 
 export interface DbQueryLogEntry {
   id: string;
@@ -38,6 +57,10 @@ export interface DbQueryLogEntry {
   durationMs: number;
   rowsAffected: number;
   ok: boolean;
+  /** Cache outcome for the lookup that produced this query, when it went through the Main Office. */
+  cacheStatus?: 'HIT' | 'MISS' | 'NOT_FOUND';
+  /** Client/session that issued the query, e.g. "svc-billing-03". */
+  clientId?: string;
 }
 
 export interface DbClusterSummary {
@@ -228,4 +251,175 @@ export interface SimControlState {
   audioChannels: AudioChannelConfig;
   cameraPreset: CameraPreset;
   cameraMode: CameraMode;
+}
+
+// ---------------------------------------------------------------------------
+// Main Office data layer models (cache -> database -> not found)
+// ---------------------------------------------------------------------------
+
+/** Business record kinds filed in the office records store. */
+export type OfficeRecordKind = 'customer' | 'order' | 'device' | 'invoice';
+
+/** One business record as stored in the database layer (dummy today, real endpoint later). */
+export interface OfficeRecord {
+  /** Stable record id with a kind prefix, e.g. "CUS-1001", "ORD-20417". */
+  id: string;
+  /** Which family of record this is. */
+  kind: OfficeRecordKind;
+  /** Human-readable headline shown in tables. */
+  title: string;
+  /** Team or person responsible for the record. */
+  owner: string;
+  /** Region the record is homed in, e.g. "ap-south-1". */
+  region: string;
+  /** ISO-8601 creation timestamp. */
+  createdAt: string;
+  /** ISO-8601 last-modification timestamp. */
+  updatedAt: string;
+  /** Optimistic-concurrency version, increments on every write. */
+  version: number;
+  /** Serialized size of the record in bytes (used for cache accounting). */
+  sizeBytes: number;
+  /** Free-form labels, e.g. ["priority", "emea"]. */
+  tags: string[];
+  /** Kind-specific flat fields (amounts, statuses, serials...). */
+  payload: Record<string, string | number>;
+}
+
+/** One slot in the cache layer. */
+export interface CacheEntry<T> {
+  /** Cache key (the record id). */
+  key: string;
+  /** Cached value. */
+  value: T;
+  /** Epoch ms when the value was stored. */
+  storedAt: number;
+  /** Epoch ms after which the entry is treated as expired. */
+  expiresAt: number;
+  /** Number of reads served from this entry. */
+  hits: number;
+  /** Approximate size of the value in bytes. */
+  sizeBytes: number;
+}
+
+/** Aggregate counters of the cache layer. */
+export interface CacheStats {
+  /** Live entries currently stored. */
+  entries: number;
+  /** Maximum entries before LRU eviction. */
+  capacity: number;
+  /** Reads served from cache. */
+  hits: number;
+  /** Reads that had to go elsewhere (absent or expired). */
+  misses: number;
+  /** Entries dropped because capacity was reached. */
+  evictions: number;
+  /** Entries dropped because their TTL elapsed. */
+  expirations: number;
+  /** hits / (hits + misses) as a percentage, one decimal. */
+  hitRatePct: number;
+}
+
+/** Counters of the database layer. */
+export interface DatabaseStats {
+  /** Total reads sent to the data source. */
+  reads: number;
+  /** Reads that returned a record. */
+  found: number;
+  /** Reads that returned nothing. */
+  notFound: number;
+  /** Reads that threw (endpoint down, bad response). */
+  errors: number;
+  /** Mean latency of DB reads in ms, one decimal. */
+  avgLatencyMs: number;
+}
+
+/** Where a lookup was ultimately answered from. */
+export type LookupSource = 'cache' | 'database' | 'none';
+
+/** Outcome of one Main Office lookup. */
+export type LookupResult<T> =
+  | { status: 'HIT'; source: 'cache'; record: T; latencyMs: number }
+  | { status: 'MISS_DB_HIT'; source: 'database'; record: T; latencyMs: number }
+  | { status: 'NOT_FOUND'; source: 'none'; id: string; latencyMs: number; message: string };
+
+/** Status tag of a lookup result. */
+export type LookupStatus = LookupResult<unknown>['status'];
+
+/** A person working in the main office. */
+export interface OfficeStaff {
+  /** Staff id, e.g. "STF-04". */
+  id: string;
+  /** Display name. */
+  name: string;
+  /** Job function. */
+  role: 'clerk' | 'cache-keeper' | 'db-archivist' | 'router-operator';
+  /** Desk the person is currently stationed at. */
+  desk: 'cache' | 'database' | 'router';
+  /** What the person is doing right now. */
+  state: 'idle' | 'searching-cache' | 'walking-to-db' | 'filing';
+  /** Record they are working on, or null when idle. */
+  currentRecordId: string | null;
+}
+
+/** One line of the office activity log. */
+export interface OfficeActivity {
+  /** Activity id, e.g. "ACT-000123". */
+  id: string;
+  /** Epoch ms the lookup finished. */
+  at: number;
+  /** Staff member who ran the lookup ("operator" for manual UI lookups). */
+  staffId: string;
+  /** Record id that was requested. */
+  recordId: string;
+  /** Outcome of the lookup. */
+  result: LookupStatus;
+  /** End-to-end latency of the lookup in ms. */
+  latencyMs: number;
+}
+
+/** One physical/logical port of the router device. */
+export interface RouterInterfaceInfo {
+  /** Interface name, e.g. "xe-0/0/1". */
+  name: string;
+  /** Negotiated link speed in Mbps. */
+  speedMbps: number;
+  /** Current receive rate in Mbps. */
+  rxMbps: number;
+  /** Current transmit rate in Mbps. */
+  txMbps: number;
+  /** Link state. */
+  up: boolean;
+}
+
+/** Hardware/device profile of the edge router (dummy until a real endpoint is supplied). */
+export interface RouterDeviceProfile {
+  /** Device id in inventory, e.g. "RTR-EDGE-01". */
+  id: string;
+  /** Hardware model. */
+  model: string;
+  /** Hardware vendor. */
+  vendor: string;
+  /** Running firmware/OS version. */
+  firmware: string;
+  /** Chassis serial number. */
+  serial: string;
+  /** Out-of-band management IP. */
+  mgmtIp: string;
+  /** Public WAN IP. */
+  wanIp: string;
+  /** Seconds since last boot. */
+  uptimeSec: number;
+  /** Control-plane CPU utilisation 0..100. */
+  cpuPct: number;
+  /** Memory utilisation 0..100. */
+  memPct: number;
+  /** Chassis temperature in °C. */
+  tempC: number;
+  /** Interface table. */
+  interfaces: RouterInterfaceInfo[];
+  /** DHCP/ARP clients currently attached. */
+  connectedClients: number;
+  /** ISO-8601 time the profile was last refreshed. */
+  lastSeenAt: string;
 }

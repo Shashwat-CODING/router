@@ -10,6 +10,11 @@ import { Button } from './components/ui/button';
 import { Card } from './components/ui/card';
 import { AlertFill, RefreshFill } from './components/ui/filled-icons';
 import { TooltipProvider } from './components/ui/tooltip';
+import { MainOfficePanel } from './components/MainOfficePanel';
+import { CacheLayer } from './engine/data/CacheLayer';
+import { DatabaseLayer } from './engine/data/DatabaseLayer';
+import { MainOffice, OfficeSnapshot } from './engine/data/MainOffice';
+import { DummyRecordsDataSource } from './engine/data/RecordsDataSource';
 import { DbTelemetryEngine } from './engine/DbTelemetryEngine';
 import { HandGestureController } from './engine/HandGestureController';
 import { RouterSimulation } from './engine/RouterSimulation';
@@ -27,10 +32,22 @@ import {
   HandTrackingStatus,
   ProjectedLabel,
   RequestLogEntry,
+  OfficeRecord,
   RouterSummary,
   ServerNodeState,
   SimControlState,
 } from './types/router';
+
+/**
+ * Builds the Main Office: the floor that coordinates the screens, the cache layer and the
+ * database layer. The records come from DummyRecordsDataSource today; swapping in
+ * HttpRecordsDataSource(baseUrl) here is the only change needed when the endpoint exists.
+ */
+function createMainOffice(): MainOffice {
+  const cache = new CacheLayer<OfficeRecord>({ capacity: 24, ttlMs: 45_000 });
+  const db = new DatabaseLayer({ source: new DummyRecordsDataSource(), latencyMs: 180 });
+  return new MainOffice({ cache, db });
+}
 
 const EMPTY_HAND_FRAME: HandTrackingFrame = {
   detected: false,
@@ -57,7 +74,11 @@ export default function App() {
   const soundRef = useRef<SoundEngine | null>(null);
   const sceneRef = useRef<RouterSceneController | null>(null);
   const handCtrlRef = useRef<HandGestureController | null>(null);
+  const officeRef = useRef<MainOffice | null>(null);
 
+  // Engines are created lazily and recreated by the main effect when a remount nulled
+  // them out, so a StrictMode double-invoke (or any future remount) never leaves the app
+  // holding disposed engines with a dead WebSocket.
   if (!simRef.current) {
     simRef.current = new RouterSimulation();
   }
@@ -66,6 +87,9 @@ export default function App() {
   }
   if (!soundRef.current) {
     soundRef.current = new SoundEngine();
+  }
+  if (!officeRef.current) {
+    officeRef.current = createMainOffice();
   }
 
   const [controls, setControls] = useState<SimControlState>({
@@ -97,6 +121,16 @@ export default function App() {
   );
   const [dbQueries, setDbQueries] = useState<DbQueryLogEntry[]>(() => [...dbRef.current!.queries]);
   const [dbConfig, setDbConfig] = useState<DbAdapterConfig>(() => dbRef.current!.getConfig());
+  const [officeSnapshot, setOfficeSnapshot] = useState<OfficeSnapshot>(() =>
+    officeRef.current!.getSnapshot()
+  );
+  const [officeRecords, setOfficeRecords] = useState<OfficeRecord[]>([]);
+  // Deep link: ?office=1 opens the Main Office straight away (handy for sharing the console).
+  const [officeOpen, setOfficeOpen] = useState(() => {
+    if (typeof window === 'undefined') return false;
+    return new URLSearchParams(window.location.search).get('office') === '1';
+  });
+  const officeOpenRef = useRef(false);
   const [labels, setLabels] = useState<ProjectedLabel[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [hoveredId, setHoveredId] = useState<string | null>(null);
@@ -128,6 +162,10 @@ export default function App() {
     fullscreenScreenRef.current = fullscreenScreenId;
   }, [fullscreenScreenId]);
 
+  useEffect(() => {
+    officeOpenRef.current = officeOpen;
+  }, [officeOpen]);
+
   // Two-Hand & One-Hand Webcam Gesture Control state
   const [handStatus, setHandStatus] = useState<HandTrackingStatus>('off');
   const [handError, setHandError] = useState<string | null>(null);
@@ -152,9 +190,15 @@ export default function App() {
 
   useEffect(() => {
     const container = canvasMountRef.current;
-    const sim = simRef.current!;
-    const dbEngine = dbRef.current!;
-    const sound = soundRef.current!;
+    // Recreate any engine a previous cleanup disposed and nulled out.
+    if (!simRef.current) simRef.current = new RouterSimulation();
+    if (!dbRef.current) dbRef.current = new DbTelemetryEngine();
+    if (!soundRef.current) soundRef.current = new SoundEngine();
+    if (!officeRef.current) officeRef.current = createMainOffice();
+    const sim = simRef.current;
+    const dbEngine = dbRef.current;
+    const sound = soundRef.current;
+    const office = officeRef.current;
     if (!container) return;
 
     let controller: RouterSceneController | null = null;
@@ -187,6 +231,16 @@ export default function App() {
       setDbQueries([...dbEngine.queries]);
       setDbConfig(dbEngine.getConfig());
     });
+
+    // The Main Office is the single hub every office screen reads from.
+    const unsubOffice = office.subscribe((snapshot) => {
+      setOfficeSnapshot(snapshot);
+    });
+    void office.warmUp();
+    void office.db.list(60).then((rows) => setOfficeRecords(rows)).catch(() => undefined);
+    const officeTimer = window.setInterval(() => {
+      office.step(0.4);
+    }, 400);
 
     const extractControlLabel = (el: HTMLElement): string => {
       const raw =
@@ -274,6 +328,9 @@ export default function App() {
     handCtrlRef.current = handCtrl;
 
     const uiTimer = window.setInterval(() => {
+      // Nothing is visible while the tab is backgrounded: skip the state churn (and the
+      // React re-render it triggers) until the page is shown again.
+      if (typeof document !== 'undefined' && document.hidden) return;
       setNodes(sim.nodes.map((n) => ({ ...n })));
       setLogs([...sim.logs]);
       setSummary(sim.getSummary());
@@ -285,7 +342,9 @@ export default function App() {
     return () => {
       unsubTopology();
       unsubDb();
+      unsubOffice();
       window.clearInterval(uiTimer);
+      window.clearInterval(officeTimer);
       if (clickFlashTimerRef.current) window.clearTimeout(clickFlashTimerRef.current);
       clearHandUiHover();
       handCtrl.dispose();
@@ -295,6 +354,12 @@ export default function App() {
       dbEngine.dispose();
       sim.dispose();
       sound.dispose();
+      office.dispose();
+      // Null the refs so a remount builds fresh engines instead of reusing disposed ones.
+      dbRef.current = null;
+      simRef.current = null;
+      soundRef.current = null;
+      officeRef.current = null;
     };
   }, [clearHandUiHover]);
 
@@ -315,6 +380,9 @@ export default function App() {
       } else if (e.key === 'f' || e.key === 'F') {
         sceneRef.current?.togglePointerLock();
         setControls((prev) => ({ ...prev, cameraMode: 'fpp', autoOrbit: false }));
+      } else if (e.key === 'o' || e.key === 'O') {
+        sceneRef.current?.exitPointerLock();
+        setOfficeOpen((open) => !open);
       } else if (e.key === 'j' || e.key === 'J') {
         setShowJoystick((s) => !s);
       } else if (e.key === 'v' || e.key === 'V') {
@@ -369,6 +437,10 @@ export default function App() {
         sceneRef.current?.exitPointerLock();
         setHelpOpen((open) => !open);
       } else if (e.key === 'Escape') {
+        if (officeOpenRef.current) {
+          setOfficeOpen(false);
+          return;
+        }
         if (helpOpenRef.current) {
           setHelpOpen(false);
           return;
@@ -555,6 +627,22 @@ export default function App() {
     sceneRef.current?.setExternalHoverEntity(id);
   }, []);
 
+  const handleOpenOffice = useCallback(() => {
+    sceneRef.current?.exitPointerLock();
+    setOfficeOpen(true);
+  }, []);
+
+  /** Manual lookup from the Main Office panel: cache -> database -> not found. */
+  const handleOfficeLookup = useCallback(async (id: string) => {
+    const office = officeRef.current;
+    if (!office) return null;
+    return office.lookup(id);
+  }, []);
+
+  const handleRefreshRouterProfile = useCallback(() => {
+    void officeRef.current?.refreshRouterProfile();
+  }, []);
+
   const handleConfigureDbAdapter = useCallback((cfg: DbAdapterConfig) => {
     dbRef.current?.configureAdapter(cfg);
     if (dbRef.current) {
@@ -713,11 +801,23 @@ export default function App() {
           onSelectCameraMode={handleSelectCameraMode}
           onTogglePointerLock={handleTogglePointerLock}
           onToggleJoystick={handleToggleJoystick}
+          onOpenOffice={handleOpenOffice}
           onOpenHelp={handleOpenHelp}
           onSelectCameraPreset={handleSelectCameraPreset}
           onSelectEntity={handleSelectEntity}
           onFocusEntity={handleFocusEntity}
           onOpenScreen={handleOpenScreen}
+        />
+
+        <MainOfficePanel
+          open={officeOpen}
+          snapshot={officeSnapshot}
+          records={officeRecords}
+          nodes={nodes}
+          summary={summary}
+          onLookup={handleOfficeLookup}
+          onRefreshRouterProfile={handleRefreshRouterProfile}
+          onClose={() => setOfficeOpen(false)}
         />
 
         <ControlsHelpModal

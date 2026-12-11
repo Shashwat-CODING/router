@@ -2,6 +2,7 @@ import {
   DbAdapterConfig,
   DbClusterSummary,
   DbQueryLogEntry,
+  DbShardEngine,
   DbShardNodeState,
   DbShardRole,
   DbShardStatus,
@@ -15,6 +16,16 @@ const INITIAL_SHARDS: Array<{
   name: string;
   role: DbShardRole;
   baseStoragePct: number;
+  /** Availability zone the shard runs in. */
+  region: string;
+  /** Storage engine family. */
+  engine: DbShardEngine;
+  /** Engine build string. */
+  version: string;
+  /** Uptime at boot of the visualizer, seconds. */
+  baseUptimeSec: number;
+  /** Minutes since the last backup at boot of the visualizer. */
+  backupAgeMin: number;
 }> = [
   {
     id: 'db-exa-01',
@@ -22,6 +33,11 @@ const INITIAL_SHARDS: Array<{
     name: 'Primary Ledger NVMe',
     role: 'PRIMARY',
     baseStoragePct: 68.4,
+    region: 'ap-south-1a',
+    engine: 'postgres-16',
+    version: '16.4',
+    baseUptimeSec: 3_871_204,
+    backupAgeMin: 37,
   },
   {
     id: 'db-exa-02',
@@ -29,6 +45,11 @@ const INITIAL_SHARDS: Array<{
     name: 'Write-Ahead Shard A',
     role: 'PRIMARY',
     baseStoragePct: 64.1,
+    region: 'ap-south-1b',
+    engine: 'postgres-16',
+    version: '16.4',
+    baseUptimeSec: 2_904_877,
+    backupAgeMin: 52,
   },
   {
     id: 'db-exa-03',
@@ -36,6 +57,11 @@ const INITIAL_SHARDS: Array<{
     name: 'Hot Index Cache Bank',
     role: 'REPLICA',
     baseStoragePct: 58.7,
+    region: 'ap-south-1a',
+    engine: 'scylla-5',
+    version: '5.4.9',
+    baseUptimeSec: 1_206_331,
+    backupAgeMin: 118,
   },
   {
     id: 'db-exa-04',
@@ -43,6 +69,11 @@ const INITIAL_SHARDS: Array<{
     name: 'Sync Read Replica B',
     role: 'REPLICA',
     baseStoragePct: 61.9,
+    region: 'ap-south-1c',
+    engine: 'postgres-16',
+    version: '16.3',
+    baseUptimeSec: 5_412_090,
+    backupAgeMin: 71,
   },
   {
     id: 'db-exa-05',
@@ -50,6 +81,11 @@ const INITIAL_SHARDS: Array<{
     name: 'Columnar Analytics Core',
     role: 'ANALYTICS',
     baseStoragePct: 74.2,
+    region: 'ap-south-1b',
+    engine: 'clickhouse-24',
+    version: '24.8.4.13',
+    baseUptimeSec: 864_517,
+    backupAgeMin: 203,
   },
   {
     id: 'db-exa-06',
@@ -57,6 +93,11 @@ const INITIAL_SHARDS: Array<{
     name: 'Cold Snapshot Vault',
     role: 'ARCHIVE',
     baseStoragePct: 81.5,
+    region: 'ap-south-1c',
+    engine: 'clickhouse-24',
+    version: '24.3.12.75',
+    baseUptimeSec: 9_733_402,
+    backupAgeMin: 14,
   },
 ];
 
@@ -96,6 +137,8 @@ export class DbTelemetryEngine {
 
   private ws: WebSocket | null = null;
   private restTimer: number | null = null;
+  /** True while a REST poll is awaiting its response (prevents overlapping polls). */
+  private restInFlight = false;
   private reconnectTimer: number | null = null;
   private simAccumulator = 0;
   private queryAccumulator = 0;
@@ -117,6 +160,14 @@ export class DbTelemetryEngine {
       tempC: 34.5 + idx * 0.8,
       activeQueries: 18 + idx * 5,
       replicationLagMs: idx === 0 ? 0 : 1.1 + idx * 0.3,
+      region: s.region,
+      engine: s.engine,
+      version: s.version,
+      uptimeSec: s.baseUptimeSec,
+      connections: 41 + idx * 13,
+      readMBps: Number((182.4 - idx * 17.3).toFixed(1)),
+      writeMBps: Number((s.role === 'PRIMARY' ? 64.7 : s.role === 'ARCHIVE' ? 3.2 : 11.8 + idx).toFixed(1)),
+      lastBackupAt: new Date(Date.now() - s.backupAgeMin * 60_000).toISOString(),
     }));
 
     this.summary = {
@@ -212,9 +263,13 @@ export class DbTelemetryEngine {
   }
 
   public configureAdapter(next: DbAdapterConfig) {
+    const endpointUrl = next.endpointUrl.trim();
+    // Normalize first: an external mode without a URL is really 'sim'. The config is only
+    // persisted after normalization, so a blank URL can no longer be saved as websocket/rest
+    // and then reloaded into a permanently 'connecting' state.
     this.config = {
-      mode: next.mode,
-      endpointUrl: next.endpointUrl.trim(),
+      mode: next.mode === 'sim' || !endpointUrl ? 'sim' : next.mode,
+      endpointUrl,
       pollIntervalMs: Math.max(400, next.pollIntervalMs || 1500),
     };
     this.saveConfig(this.config);
@@ -224,9 +279,7 @@ export class DbTelemetryEngine {
     this.summary.endpointUrl = this.config.endpointUrl;
     this.summary.lastError = null;
 
-    if (this.config.mode === 'sim' || !this.config.endpointUrl) {
-      this.config.mode = 'sim';
-      this.summary.mode = 'sim';
+    if (this.config.mode === 'sim') {
       this.summary.connectionStatus = 'sim';
       this.notify();
       return;
@@ -315,6 +368,10 @@ export class DbTelemetryEngine {
     } else if (this.config.mode === 'rest') {
       const fetchOnce = async () => {
         if (this.disposed || this.config.mode !== 'rest') return;
+        // Guard against overlapping polls: a response slower than pollIntervalMs would
+        // otherwise stack requests and apply payloads out of order.
+        if (this.restInFlight) return;
+        this.restInFlight = true;
         try {
           const res = await fetch(url, { cache: 'no-store' });
           if (!res.ok) {
@@ -331,6 +388,8 @@ export class DbTelemetryEngine {
               ? `${err.message} — showing fallback sim.`
               : 'REST poll failed — showing fallback sim.';
           this.notify();
+        } finally {
+          this.restInFlight = false;
         }
       };
       void fetchOnce();
@@ -493,6 +552,13 @@ export class DbTelemetryEngine {
           sh.role === 'PRIMARY'
             ? 0
             : Number((0.7 + (sh.cpuLoad / 100) * 3.2).toFixed(1));
+        // Drift the extended shard telemetry with the same load signal
+        sh.uptimeSec += 0.28;
+        sh.connections = Math.max(8, Math.round(sh.activeQueries * 1.9 + 23 + Math.sin(elapsed * 0.7 + i) * 4));
+        sh.readMBps = Number((sh.iops * 0.0042 * (sh.role === 'ARCHIVE' ? 0.4 : 1)).toFixed(1));
+        sh.writeMBps = Number(
+          (sh.iops * (sh.role === 'PRIMARY' ? 0.0016 : sh.role === 'ARCHIVE' ? 0.0002 : 0.0005)).toFixed(1)
+        );
         sh.status =
           sh.cpuLoad > 82
             ? 'busy'

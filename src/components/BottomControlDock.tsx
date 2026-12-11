@@ -74,6 +74,8 @@ interface BottomControlDockProps {
   onSelectCameraMode: (mode: CameraMode) => void;
   onTogglePointerLock: () => void;
   onToggleJoystick: () => void;
+  /** Opens the Main Office panel (cache / database / router desks). */
+  onOpenOffice: () => void;
   onOpenHelp: () => void;
   onSelectCameraPreset: (preset: CameraPreset) => void;
   onSelectEntity: (id: string | null) => void;
@@ -151,6 +153,7 @@ export function BottomControlDock({
   onSelectCameraMode,
   onTogglePointerLock,
   onToggleJoystick,
+  onOpenOffice,
   onOpenHelp,
   onSelectCameraPreset,
   onSelectEntity,
@@ -463,6 +466,25 @@ export function BottomControlDock({
                 <TooltipPopup side="top">
                   <span>Reset camera &amp; view</span>
                   <Kbd>R</Kbd>
+                </TooltipPopup>
+              </Tooltip>
+
+              <Tooltip>
+                <TooltipTrigger
+                  render={
+                    <Button
+                      variant="secondary"
+                      size="xs"
+                      onClick={onOpenOffice}
+                      aria-label="Open Main Office: cache, database and router desks"
+                    />
+                  }
+                >
+                  <span>Main Office</span>
+                </TooltipTrigger>
+                <TooltipPopup side="top">
+                  <span>Cache, records vault &amp; router desks</span>
+                  <Kbd>O</Kbd>
                 </TooltipPopup>
               </Tooltip>
 
