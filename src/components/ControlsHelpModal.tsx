@@ -78,12 +78,12 @@ function ControlList({ title, rows }: { title: string; rows: ControlRow[] }) {
             <div className="min-w-0">
               <div className="font-medium text-foreground">{row.action}</div>
               {row.detail && (
-                <div className="text-[11px] text-muted-foreground">{row.detail}</div>
+                <div className="text-xs text-muted-foreground">{row.detail}</div>
               )}
             </div>
             <div className="flex shrink-0 items-center gap-1">
               {row.keys.map((k) => (
-                <Kbd key={k} className="h-5 px-1.5 text-[10.5px]">
+                <Kbd key={k} className="h-5 px-1.5 text-xs">
                   {k}
                 </Kbd>
               ))}
@@ -117,7 +117,7 @@ export function ControlsHelpModal({
     >
       <DialogPopup
         data-hand-ui="true"
-        className="max-w-lg border-white/12 bg-popover/92 text-popover-foreground shadow-2xl backdrop-blur-2xl"
+        className="max-w-lg border-white/12 bg-popover/92 text-popover-foreground shadow-2xl"
       >
         <DialogHeader className="flex flex-row items-center justify-between gap-3 border-b border-white/10 pb-3">
           <DialogTitle className="font-heading text-base font-semibold">
@@ -166,7 +166,7 @@ export function ControlsHelpModal({
           </Tabs>
 
           <Separator className="my-3" />
-          <div className="flex items-center justify-between text-[11px] text-muted-foreground">
+          <div className="flex items-center justify-between text-xs text-muted-foreground">
             <span>Camera stays strictly inside the server room.</span>
             <span className="hidden items-center gap-1 sm:inline-flex">
               <span>Press</span>

@@ -32,6 +32,40 @@
   --color-border: var(--border);
   --color-input: var(--input);
   --color-ring: var(--ring);
+
+  /* Semantic layers (solid panels; translucency is reserved for the floating dock) */
+  --color-surface-raised: var(--surface-raised);
+  --color-surface-sunken: var(--surface-sunken);
+  --color-border-strong: var(--border-strong);
+  --color-focus: var(--focus);
+  --color-accent-cache: var(--accent-cache);
+  --color-accent-db: var(--accent-db);
+  --color-accent-router: var(--accent-router);
+  --color-status-ok: var(--status-ok);
+  --color-status-warn: var(--status-warn);
+  --color-status-error: var(--status-error);
+
+  /* Radius scale tied to element size */
+  --radius-sm: 4px;
+  --radius-md: 8px;
+  --radius-lg: 12px;
+
+  /* Type scale: 12px is the floor for anything functional */
+  --text-xs: 0.75rem;
+  --text-xs--line-height: 1.3;
+  --text-sm: 0.8125rem;
+  --text-sm--line-height: 1.35;
+  --text-base: 0.875rem;
+  --text-base--line-height: 1.5;
+  --text-md: 1rem;
+  --text-md--line-height: 1.5;
+  --text-lg: 1.25rem;
+  --text-lg--line-height: 1.2;
+  --text-xl: 1.75rem;
+  --text-xl--line-height: 1.15;
+
+  --shadow-panel: var(--shadow-panel-value);
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
 }
 
 :root,
@@ -47,7 +81,7 @@
   --secondary: oklch(0.21 0.014 255);
   --secondary-foreground: oklch(0.95 0.008 248);
   --muted: oklch(0.2 0.014 255);
-  --muted-foreground: oklch(0.68 0.016 250);
+  --muted-foreground: oklch(0.74 0.016 250);
   --accent: oklch(0.24 0.018 252);
   --accent-foreground: oklch(0.97 0.006 248);
   --destructive: oklch(0.637 0.237 25.331);
@@ -61,6 +95,38 @@
   --border: oklch(1 0 0 / 11%);
   --input: oklch(1 0 0 / 15%);
   --ring: oklch(0.715 0.143 215.221 / 55%);
+
+  /* Solid instrument-panel layers */
+  --surface-raised: oklch(0.165 0.014 255 / 96%);
+  --surface-sunken: oklch(0.095 0.012 255);
+  /* 34% is the lowest alpha that keeps input/switch borders at >= 3:1 on raised panels (3.06:1). */
+  --border-strong: oklch(1 0 0 / 34%);
+  --focus: oklch(0.8 0.13 215);
+
+  /* Section accents: used for the active section and its KPI only */
+  --accent-cache: oklch(0.8 0.13 205);
+  --accent-db: oklch(0.72 0.15 295);
+  --accent-router: oklch(0.74 0.14 235);
+
+  /* Status: always paired with a word or an icon */
+  --status-ok: oklch(0.72 0.17 155);
+  --status-warn: oklch(0.8 0.16 80);
+  --status-error: oklch(0.68 0.19 25);
+
+  /* 4px base spacing */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-6: 24px;
+  --space-8: 32px;
+  --space-12: 48px;
+
+  /* One elevation language: hairline border + this shadow, floating layers only */
+  --shadow-panel-value: 0 1px 0 oklch(1 0 0 / 4%) inset, 0 12px 32px -12px oklch(0 0 0 / 70%);
+
+  --duration-fast: 150ms;
+  --duration-base: 200ms;
 }
 
 @layer base {
@@ -123,11 +189,43 @@
   transform: scale(0.96) !important;
 }
 
+/* Visible keyboard focus on every interactive control (2px ring, offset 2px). */
+:where(button, [role='tab'], [role='switch'], [role='button'], a, input, select, textarea, [tabindex]):focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+/* Safe-area helpers for the floating dock and phone sheets. */
+.safe-bottom {
+  padding-bottom: max(var(--space-2), env(safe-area-inset-bottom));
+}
+.safe-x {
+  padding-left: max(var(--space-2), env(safe-area-inset-left));
+  padding-right: max(var(--space-2), env(safe-area-inset-right));
+}
+
+/* Visually hidden but available to assistive tech (the page h1). */
+.sr-only-heading {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
   *::after {
     transition-duration: 0.01ms !important;
     animation-duration: 0.01ms !important;
+  }
+  /* Hand-gesture feedback keeps its outline but never scales. */
+  [data-hand-hover='true'],
+  [data-hand-click='true'] {
+    transform: none !important;
   }
 }

@@ -27,9 +27,9 @@ export function TabsList({
     <TabsPrimitive.List
       data-slot="tabs-list"
       className={cn(
-        'relative z-0 inline-flex w-fit items-center justify-center gap-0.5 text-muted-foreground',
+        'relative z-0 inline-flex w-fit max-w-full items-center justify-start gap-0.5 overflow-x-auto text-muted-foreground',
         variant === 'default'
-          ? 'rounded-lg bg-white/8 p-0.5'
+          ? 'rounded-md border border-border bg-surface-sunken p-0.5'
           : 'gap-1 border-b border-border pb-1',
         className
       )}
@@ -39,10 +39,10 @@ export function TabsList({
       <TabsPrimitive.Indicator
         data-slot="tab-indicator"
         className={cn(
-          'absolute bottom-0 left-0 h-(--active-tab-height) w-(--active-tab-width) translate-x-(--active-tab-left) -translate-y-(--active-tab-bottom) transition-[width,transform] duration-200 ease-[cubic-bezier(0.16,1,0.3,1)]',
+          'absolute bottom-0 left-0 h-(--active-tab-height) w-(--active-tab-width) translate-x-(--active-tab-left) -translate-y-(--active-tab-bottom) transition-[width,transform] duration-(--duration-base) ease-(--ease-out) motion-reduce:transition-none',
           variant === 'underline'
-            ? 'z-10 h-0.5 translate-y-px bg-sky-400'
-            : '-z-1 rounded-md bg-white shadow-sm',
+            ? 'z-10 h-0.5 translate-y-px bg-focus'
+            : '-z-1 rounded-sm bg-secondary shadow-[inset_0_-2px_0_var(--focus)]',
           indicatorClassName
         )}
       />
@@ -55,7 +55,7 @@ export function TabsTab({ className, ...props }: TabsPrimitive.Tab.Props) {
     <TabsPrimitive.Tab
       data-slot="tabs-tab"
       className={cn(
-        "relative z-1 inline-flex h-6.5 shrink-0 cursor-pointer select-none items-center justify-center gap-1.5 whitespace-nowrap rounded-md px-2.5 font-medium tracking-normal text-[11.5px] text-muted-foreground outline-none transition-colors duration-150 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring data-active:text-slate-950 data-disabled:pointer-events-none data-disabled:opacity-50 [&_svg:not([class*='size-'])]:size-3.5 [&_svg]:pointer-events-none [&_svg]:shrink-0",
+        "relative z-1 inline-flex h-8 shrink-0 cursor-pointer select-none items-center justify-center gap-1.5 whitespace-nowrap rounded-sm px-3 font-medium tracking-normal text-sm text-muted-foreground transition-colors duration-(--duration-fast) hover:text-foreground pointer-coarse:min-h-11 data-active:text-foreground data-disabled:pointer-events-none data-disabled:opacity-50 [&_svg:not([class*='size-'])]:size-3.5 [&_svg]:pointer-events-none [&_svg]:shrink-0",
         className
       )}
       {...props}

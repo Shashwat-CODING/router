@@ -41,7 +41,7 @@ export function ProgressTrack({
     <ProgressPrimitive.Track
       data-slot="progress-track"
       className={cn(
-        'relative block h-1.5 w-full overflow-hidden rounded-full bg-white/10',
+        'relative block h-1.5 w-full overflow-hidden rounded-full bg-surface-sunken',
         className
       )}
       {...props}
@@ -57,7 +57,7 @@ export function ProgressIndicator({
     <ProgressPrimitive.Indicator
       data-slot="progress-indicator"
       className={cn(
-        'h-full rounded-full bg-info transition-all duration-200 ease-[cubic-bezier(0.16,1,0.3,1)]',
+        'h-full rounded-full bg-info transition-[width,transform] duration-(--duration-base) ease-(--ease-out)',
         className
       )}
       {...props}

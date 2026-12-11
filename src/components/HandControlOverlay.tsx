@@ -172,7 +172,7 @@ export function HandControlOverlay({
     <>
       {/* Two-Hand Live Zoom Indicator Bar */}
       {status === 'active' && frame.detected && frame.gesture === 'two-hand-zoom' && (
-        <div className="pointer-events-none fixed top-20 left-1/2 z-30 flex -translate-x-1/2 items-center gap-3 rounded-xl border border-warning/45 bg-popover/85 px-4 py-2 font-mono text-xs text-warning-foreground shadow-xl backdrop-blur-xl">
+        <div className="pointer-events-none fixed top-20 left-1/2 z-30 flex -translate-x-1/2 items-center gap-3 rounded-xl border border-warning/45 bg-popover/85 px-4 py-2 font-mono text-xs text-warning-foreground shadow-xl">
           <span className="font-semibold">TWO-HAND ZOOM</span>
           <Progress
             value={Math.round(frame.twoHandSpread * 100)}
@@ -180,7 +180,7 @@ export function HandControlOverlay({
             className="w-28"
             indicatorClassName="bg-warning"
           />
-          <span className="text-[11px] text-foreground/85">
+          <span className="text-xs text-foreground/85">
             {frame.zoomDelta > 0.002
               ? 'Zooming In'
               : frame.zoomDelta < -0.002
@@ -264,7 +264,7 @@ export function HandControlOverlay({
 
             <div
               className={cn(
-                'absolute left-1/2 -translate-x-1/2 whitespace-nowrap rounded-md border bg-popover/92 px-2.5 py-0.5 font-mono text-[10px] shadow-lg backdrop-blur-xl',
+                'absolute left-1/2 -translate-x-1/2 whitespace-nowrap rounded-md border bg-popover/92 px-2.5 py-0.5 font-mono text-xs shadow-lg',
                 reticleY > 0.78 ? '-top-8' : 'top-14',
                 isOverUi
                   ? 'border-success/70 text-success-foreground'
@@ -299,7 +299,7 @@ export function HandControlOverlay({
         <CardHeader className="border-b border-border px-2.5 py-1.5">
           <div className="flex min-w-0 items-center gap-1.5">
             <HandFill className="size-3 shrink-0 text-sky-400" />
-            <span className="truncate font-mono text-[11px] font-medium text-foreground">
+            <span className="truncate font-mono text-xs font-normal text-foreground">
               {status === 'initializing'
                 ? 'Starting Camera...'
                 : status === 'error'
@@ -317,7 +317,7 @@ export function HandControlOverlay({
             size="xs"
             onClick={onStop}
             aria-label="Turn Hand Control Off"
-            className="h-5 px-1.5 text-[10.5px]"
+            className="h-5 px-1.5 text-xs"
           >
             <CloseFill className="size-2.5" />
             <span>Off</span>
@@ -328,7 +328,7 @@ export function HandControlOverlay({
           <div className="p-2.5">
             <Alert variant="error" className="px-2.5 py-2">
               <AlertFill className="size-3.5" />
-              <AlertDescription className="text-[11px]">
+              <AlertDescription className="text-xs">
                 {errorMessage || 'Unable to access webcam.'}
               </AlertDescription>
             </Alert>
@@ -343,13 +343,13 @@ export function HandControlOverlay({
                 className="block size-full"
               />
               {status === 'initializing' && (
-                <div className="absolute inset-0 flex items-center justify-center bg-background/85 font-mono text-[11px] text-muted-foreground backdrop-blur-xs">
+                <div className="absolute inset-0 flex items-center justify-center bg-background/85 font-mono text-xs text-muted-foreground-xs">
                   Loading 2-hand model...
                 </div>
               )}
             </div>
             <CardFooter className="px-2.5 py-1.5">
-              <span className="truncate font-mono text-[10.5px] text-foreground/90">
+              <span className="truncate font-mono text-xs text-foreground/90">
                 {hoveredUiLabel ? `UI Target · ${hoveredUiLabel}` : GESTURE_LABELS[frame.gesture]}
               </span>
             </CardFooter>

@@ -180,7 +180,7 @@ export function BottomControlDock({
     <div
       data-hand-ui="true"
       className={cn(
-        'fixed bottom-3 left-1/2 z-20 flex -translate-x-1/2 flex-col items-center pointer-events-none transition-[width] duration-200 ease-[cubic-bezier(0.16,1,0.3,1)]',
+        'fixed bottom-[max(0.75rem,env(safe-area-inset-bottom))] left-1/2 z-20 max-w-[calc(100vw-1rem)] flex -translate-x-1/2 flex-col items-center pointer-events-none transition-[width] duration-200 ease-[cubic-bezier(0.16,1,0.3,1)]',
         handActive ? 'w-[min(660px,calc(92vw-228px))]' : 'w-[min(700px,92vw)]'
       )}
     >
@@ -193,7 +193,7 @@ export function BottomControlDock({
               size="xs"
               onClick={onToggleCollapse}
               aria-expanded={!collapsed}
-              className="pointer-events-auto mb-1.5 h-6 rounded-md bg-popover/82 px-2.5 text-[10.5px] text-foreground/90 shadow-lg backdrop-blur-xl hover:bg-popover"
+              className="pointer-events-auto mb-1.5 h-6 rounded-md bg-popover/82 px-2.5 text-xs text-foreground/90 shadow-lg backdrop-blur-xl hover:bg-popover"
             />
           }
         >
@@ -242,7 +242,7 @@ export function BottomControlDock({
                       ? `${selectedDbShard.code} · ${selectedDbShard.name}`
                       : `${selectedNode?.code} · ${selectedNode?.name}`}
               </span>
-              <span className="truncate font-mono text-[11px] tabular-nums text-muted-foreground">
+              <span className="truncate font-mono text-xs tabular-nums text-muted-foreground">
                 {isRouterSelected ? (
                   <>
                     Load <AnimatedCounter value={summary.coreLoad} suffix="%" /> ·{' '}
@@ -358,7 +358,7 @@ export function BottomControlDock({
                       aria-pressed={controls.fanRgbOn}
                       className={cn(
                         controls.fanRgbOn &&
-                          'bg-gradient-to-r from-cyan-400 via-fuchsia-400 to-amber-300 font-semibold text-slate-950 shadow-sm hover:brightness-110'
+                          'text-foreground shadow-[inset_0_-2px_0_var(--focus)]'
                       )}
                     />
                   }
@@ -366,9 +366,21 @@ export function BottomControlDock({
                   <FanFill
                     className={cn(
                       'size-3',
-                      controls.fanRgbOn && 'animate-[spin_3s_linear_infinite]'
+                      controls.fanRgbOn && 'motion-safe:animate-[spin_3s_linear_infinite]'
                     )}
                   />
+                  {/* Small RGB swatch: shows the lighting state without a rainbow fill. */}
+                  <span
+                    aria-hidden="true"
+                    className={cn(
+                      'inline-flex h-2 w-4 overflow-hidden rounded-sm border border-border-strong',
+                      !controls.fanRgbOn && 'opacity-40'
+                    )}
+                  >
+                    <span className="h-full flex-1 bg-accent-cache" />
+                    <span className="h-full flex-1 bg-accent-db" />
+                    <span className="h-full flex-1 bg-status-warn" />
+                  </span>
                   <span>{controls.fanRgbOn ? 'Fan RGB On' : 'Fan RGB Off'}</span>
                 </TooltipTrigger>
                 <TooltipPopup side="top">
@@ -500,7 +512,7 @@ export function BottomControlDock({
                     />
                   }
                 >
-                  <span className="font-mono text-[11px] font-bold leading-none">?</span>
+                  <span className="font-mono text-xs font-semibold leading-none">?</span>
                 </TooltipTrigger>
                 <TooltipPopup side="top">
                   <span>PC &amp; Mobile controls</span>
@@ -685,7 +697,7 @@ export function BottomControlDock({
               <Separator />
 
               {/* Clean Tabular Swarm Telemetry Readout */}
-              <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 font-mono text-[11px] tabular-nums text-muted-foreground">
+              <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 font-mono text-xs tabular-nums text-muted-foreground">
                 <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
                   <span>
                     <span className="mr-1.5 text-muted-foreground/75">REQ/1M</span>
@@ -737,13 +749,13 @@ export function BottomControlDock({
                       variant="warning"
                       size="xs"
                       onClick={onReconnect}
-                      className="h-5 px-2 font-mono text-[10.5px]"
+                      className="h-5 px-2 font-mono text-xs"
                     >
                       <RefreshFill className="size-2.5" />
                       <span>Reconnect</span>
                     </Button>
                   ) : (
-                    <span className="text-[10.5px] text-success-foreground/90">
+                    <span className="text-xs text-success-foreground/90">
                       LIVE · swarm.kouzu.in
                     </span>
                   )}
@@ -788,7 +800,7 @@ export function BottomControlDock({
                           <button
                             type="button"
                             onClick={() => onFocusEntity(node.id)}
-                            className="cursor-pointer truncate text-left font-mono text-[11px] font-semibold text-foreground outline-none transition-colors hover:text-sky-300 focus-visible:underline"
+                            className="cursor-pointer truncate text-left font-mono text-xs font-semibold text-foreground outline-none transition-colors hover:text-sky-300 focus-visible:underline"
                           >
                             {node.code}
                           </button>
@@ -819,7 +831,7 @@ export function BottomControlDock({
                           indicatorClassName={indicatorCls}
                         />
 
-                        <div className="flex items-center justify-between font-mono text-[9.5px] tabular-nums">
+                        <div className="flex items-center justify-between font-mono text-xs tabular-nums">
                           <span
                             className={cn(
                               !node.online
@@ -868,7 +880,7 @@ export function BottomControlDock({
                       <Icon
                         className={cn('size-3.5 shrink-0', isOn ? iconActive : 'opacity-70')}
                       />
-                      <span className="truncate text-[11px] font-semibold">{label}</span>
+                      <span className="truncate text-xs font-semibold">{label}</span>
                     </span>
                     <Switch
                       size="sm"

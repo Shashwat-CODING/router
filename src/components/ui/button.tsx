@@ -5,36 +5,36 @@ import type * as React from 'react';
 import { cn } from '../../lib/utils';
 
 export const buttonVariants = cva(
-  "relative inline-flex shrink-0 cursor-pointer select-none items-center justify-center gap-1.5 whitespace-nowrap rounded-lg border border-transparent font-medium tracking-normal text-xs outline-none transition-[background-color,color,box-shadow,transform] duration-150 ease-[cubic-bezier(0.16,1,0.3,1)] focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 focus-visible:ring-offset-background disabled:pointer-events-none disabled:opacity-50 [&_svg:not([class*='size-'])]:size-3.5 [&_svg]:pointer-events-none [&_svg]:shrink-0",
+  "relative inline-flex shrink-0 cursor-pointer select-none items-center justify-center gap-1.5 whitespace-nowrap rounded-lg border border-transparent font-medium tracking-normal text-sm transition-[background-color,color,border-color] duration-(--duration-fast) ease-(--ease-out) disabled:pointer-events-none disabled:opacity-50 [&_svg:not([class*='size-'])]:size-3.5 [&_svg]:pointer-events-none [&_svg]:shrink-0",
   {
     variants: {
       variant: {
         default:
-          'bg-primary text-primary-foreground shadow-sm hover:bg-primary/90 active:scale-[0.97]',
+          'bg-primary text-primary-foreground shadow-sm hover:bg-primary/90',
         secondary:
-          'bg-white/11 text-foreground/90 hover:bg-white/18 hover:text-white active:scale-[0.97]',
+          'border-border bg-secondary text-foreground hover:bg-[color-mix(in_oklch,var(--secondary),white_8%)]',
         outline:
-          'bg-white/10 text-foreground/90 hover:bg-white/17 hover:text-white active:scale-[0.97]',
+          'border-border-strong bg-transparent text-foreground hover:bg-secondary',
         ghost:
-          'bg-transparent text-muted-foreground hover:bg-white/11 hover:text-foreground active:scale-[0.97]',
+          'bg-transparent text-muted-foreground hover:bg-secondary hover:text-foreground',
         info:
-          'bg-sky-400 text-slate-950 shadow-sm hover:bg-sky-300 active:scale-[0.97]',
+          'bg-sky-400 text-slate-950 shadow-sm hover:bg-sky-300',
         success:
-          'bg-emerald-400 text-slate-950 shadow-sm hover:bg-emerald-300 active:scale-[0.97]',
+          'bg-emerald-400 text-slate-950 shadow-sm hover:bg-emerald-300',
         warning:
-          'bg-amber-400 text-slate-950 shadow-sm hover:bg-amber-300 active:scale-[0.97]',
+          'bg-amber-400 text-slate-950 shadow-sm hover:bg-amber-300',
         destructive:
-          'bg-rose-500 text-white shadow-sm hover:bg-rose-400 active:scale-[0.97]',
+          'bg-rose-500 text-white shadow-sm hover:bg-rose-400',
         link: 'bg-transparent text-info-foreground underline-offset-4 hover:underline',
       },
       size: {
-        xs: "h-6 gap-1 rounded-md px-2 text-[11px] [&_svg:not([class*='size-'])]:size-3",
-        sm: 'h-7 gap-1.5 rounded-md px-2.5 text-[11.5px]',
-        default: 'h-8 px-3 text-xs',
-        lg: 'h-9 px-3.5 text-sm',
-        'icon-xs': "size-6 rounded-md p-0 [&_svg:not([class*='size-'])]:size-3",
-        'icon-sm': 'size-7 rounded-md p-0',
-        icon: 'size-8 p-0',
+        xs: "h-7 gap-1 rounded-sm px-2 text-xs pointer-coarse:min-h-11 [&_svg:not([class*='size-'])]:size-3",
+        sm: 'h-8 gap-1.5 rounded-md px-2.5 text-sm pointer-coarse:min-h-11',
+        default: 'h-9 rounded-md px-3 text-sm pointer-coarse:min-h-11',
+        lg: 'h-10 rounded-md px-4 text-base pointer-coarse:min-h-11',
+        'icon-xs': "size-7 rounded-sm p-0 pointer-coarse:size-11 [&_svg:not([class*='size-'])]:size-3",
+        'icon-sm': 'size-8 rounded-md p-0 pointer-coarse:size-11',
+        icon: 'size-9 rounded-md p-0 pointer-coarse:size-11',
       },
     },
     defaultVariants: {

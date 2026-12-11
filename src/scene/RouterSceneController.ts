@@ -557,7 +557,10 @@ export class RouterSceneController {
 
     // 5. Generate Ultra-Crisp Procedural Data-Center PBR Textures (Full Max Anisotropy + Trilinear Mipmaps)
     const maxAniso = this.renderer.capabilities.getMaxAnisotropy();
-    this.textures = createBunkerTextures(maxAniso);
+    this.textures = createBunkerTextures(
+      maxAniso,
+      this.isSoftwareGl ? 'software' : isCompactGpu ? 'compact' : 'desktop'
+    );
 
     // 6. Build Room Architecture
     const nodeAngles = this.sim.nodes.map((n) => n.angle);

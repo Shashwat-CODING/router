@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { GpuTier, chooseTextureSize, concreteFormwork, epoxyFloor } from './textureRecipes';
 
 export interface BunkerTextureSet {
   concreteAlbedo: THREE.CanvasTexture;
@@ -38,6 +39,25 @@ function mulberry32(seed: number) {
     t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
   };
+}
+
+/**
+ * Replace a canvas's pixels with a pure recipe buffer (see textureRecipes.ts). Resizing the
+ * canvas also resets any logical-size transform, so putImageData writes 1:1 pixels.
+ */
+function writeBuffer(
+  canvas: HTMLCanvasElement,
+  data: Uint8ClampedArray,
+  w: number,
+  h: number
+): void {
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d')!;
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  const img = ctx.createImageData(w, h);
+  img.data.set(data);
+  ctx.putImageData(img, 0, 0);
 }
 
 function makeCanvas(
@@ -85,7 +105,11 @@ function finalizeTexture(
  * - Crisp server blade chassis faceplates with realistic subtle LEDs (emerald/white/amber)
  * - Corner electrical switchboard control faceplate
  */
-export function createBunkerTextures(maxAnisotropy: number): BunkerTextureSet {
+export function createBunkerTextures(
+  maxAnisotropy: number,
+  /** GPU tier: caps procedural texture resolution (software 512, otherwise 1024). */
+  tier: GpuTier = 'desktop'
+): BunkerTextureSet {
   const rand = mulberry32(88317);
   const allTextures: THREE.CanvasTexture[] = [];
 
@@ -190,6 +214,14 @@ export function createBunkerTextures(maxAnisotropy: number): BunkerTextureSet {
     }
   }
 
+  // Board-formed concrete from the pure, tileable recipe (board seams, tie holes, stains).
+  {
+    const s = chooseTextureSize(tier, 1024);
+    const buf = concreteFormwork(s, s, 4417, { boards: 6, tieCols: 4 });
+    writeBuffer(cAlbCanvas, buf.albedo, s, s);
+    writeBuffer(cBmpCanvas, buf.bump, s, s);
+    writeBuffer(cRghCanvas, buf.roughness, s, s);
+  }
   const concreteAlbedo = register(cAlbCanvas, true, 4, 2);
   const concreteBump = register(cBmpCanvas, false, 4, 2);
   const concreteRoughness = register(cRghCanvas, false, 4, 2);
@@ -269,6 +301,14 @@ export function createBunkerTextures(maxAnisotropy: number): BunkerTextureSet {
     }
   }
 
+  // Worn epoxy floor from the pure recipe: tile seams, lighter low-roughness wear lanes, scuffs.
+  {
+    const s = chooseTextureSize(tier, 1024);
+    const buf = epoxyFloor(s, s, 9021, { tiles: 4, laneU: [0.25, 0.75], laneWidth: 0.07 });
+    writeBuffer(fAlbCanvas, buf.albedo, s, s);
+    writeBuffer(fBmpCanvas, buf.bump, s, s);
+    writeBuffer(fRghCanvas, buf.roughness, s, s);
+  }
   const floorAlbedo = register(fAlbCanvas, true, 12, 12);
   const floorBump = register(fBmpCanvas, false, 12, 12);
   const floorRoughness = register(fRghCanvas, false, 12, 12);

@@ -15,7 +15,7 @@ export function DialogBackdrop({
     <DialogPrimitive.Backdrop
       data-slot="dialog-backdrop"
       className={cn(
-        'fixed inset-0 z-50 bg-black/72 backdrop-blur-md transition-opacity duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] data-starting-style:opacity-0 data-ending-style:opacity-0',
+        'fixed inset-0 z-50 bg-black/70 transition-opacity duration-(--duration-base) ease-(--ease-out) data-starting-style:opacity-0 data-ending-style:opacity-0',
         className
       )}
       {...props}
@@ -38,16 +38,17 @@ export function DialogPopup({
         data-slot="dialog-viewport"
         className={cn(
           'fixed inset-0 z-50 flex items-center justify-center',
-          fullscreen ? 'p-0' : 'p-4 sm:p-6'
+          fullscreen ? 'p-0' : 'p-0 sm:p-6'
         )}
       >
         <DialogPrimitive.Popup
           data-slot="dialog-popup"
           className={cn(
-            'relative flex flex-col overflow-hidden border border-border bg-background/92 text-foreground shadow-2xl backdrop-blur-2xl outline-none transition-[opacity,transform] duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] data-starting-style:scale-[0.985] data-starting-style:opacity-0 data-ending-style:scale-[0.985] data-ending-style:opacity-0',
+            'relative flex flex-col overflow-hidden border border-border bg-surface-raised text-foreground shadow-(--shadow-panel) outline-none transition-opacity duration-(--duration-base) ease-(--ease-out) data-starting-style:opacity-0 data-ending-style:opacity-0',
             fullscreen
-              ? 'h-screen w-screen rounded-none border-0'
-              : 'max-h-[90vh] w-full max-w-lg rounded-2xl',
+              ? 'h-[100dvh] w-screen rounded-none border-0'
+              : // Phones get a full-height sheet; from 640px it is a centred dialog.
+                'h-[100dvh] w-full max-w-none rounded-none border-0 pb-[env(safe-area-inset-bottom)] sm:h-auto sm:max-h-[90vh] sm:max-w-lg sm:rounded-lg sm:border sm:pb-0',
             className
           )}
           {...props}
@@ -67,7 +68,7 @@ export function DialogHeader({
     <header
       data-slot="dialog-header"
       className={cn(
-        'flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-border bg-card/75 px-4 py-3 backdrop-blur-xl sm:px-6',
+        'flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-border bg-card px-4 py-3 pt-[max(0.75rem,env(safe-area-inset-top))] sm:px-6 sm:pt-3',
         className
       )}
       {...props}
@@ -83,7 +84,7 @@ export function DialogTitle({
     <DialogPrimitive.Title
       data-slot="dialog-title"
       className={cn(
-        'font-heading text-base font-semibold tracking-wide text-foreground sm:text-lg',
+        'font-heading text-md font-semibold text-foreground sm:text-lg',
         className
       )}
       {...props}
@@ -98,7 +99,7 @@ export function DialogDescription({
   return (
     <DialogPrimitive.Description
       data-slot="dialog-description"
-      className={cn('text-xs text-muted-foreground', className)}
+      className={cn('text-sm text-muted-foreground', className)}
       {...props}
     />
   );
@@ -125,7 +126,7 @@ export function DialogFooter({
     <footer
       data-slot="dialog-footer"
       className={cn(
-        'flex shrink-0 items-center justify-end gap-2 border-t border-border bg-card/65 px-4 py-3 sm:px-6',
+        'flex shrink-0 items-center justify-end gap-2 border-t border-border bg-card px-4 py-3 sm:px-6',
         className
       )}
       {...props}

@@ -22,7 +22,7 @@ export function ToggleGroup({
     <ToggleGroupPrimitive
       data-slot="toggle-group"
       className={cn(
-        'inline-flex items-center gap-0.5 rounded-lg bg-white/8 p-0.5',
+        'inline-flex items-center gap-0.5 rounded-md border border-border bg-surface-sunken p-0.5',
         className
       )}
       {...props}

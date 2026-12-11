@@ -22,7 +22,7 @@ export function TableHeader({
     <thead
       data-slot="table-header"
       className={cn(
-        'sticky top-0 z-10 border-b border-border bg-card/92 text-muted-foreground backdrop-blur-md',
+        'sticky top-0 z-10 border-b border-border bg-card text-muted-foreground',
         className
       )}
       {...props}
@@ -48,7 +48,7 @@ export function TableRow({ className, ...props }: React.ComponentProps<'tr'>) {
     <tr
       data-slot="table-row"
       className={cn(
-        'transition-colors duration-150 hover:bg-white/[0.04]',
+        'transition-colors duration-(--duration-fast) hover:bg-[color-mix(in_oklch,var(--foreground),transparent_96%)]',
         className
       )}
       {...props}

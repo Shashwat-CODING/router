@@ -250,7 +250,7 @@ export function MobileJoystickOverlay({
             aria-label={crouching ? 'Stand up' : 'Crouch'}
             aria-pressed={crouching}
             className={cn(
-              'flex size-13 touch-none items-center justify-center rounded-full border backdrop-blur-md transition-all duration-150 active:scale-95',
+              'flex size-13 touch-none items-center justify-center rounded-full border backdrop-blur-md transition-[background-color,border-color,opacity] duration-150 active:scale-95',
               crouching
                 ? 'border-sky-300 bg-sky-400 text-slate-950 shadow-[0_0_16px_rgba(56,189,248,0.5)]'
                 : 'border-white/18 bg-popover/68 text-foreground shadow-lg hover:bg-popover/85'

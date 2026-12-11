@@ -325,7 +325,7 @@ export function FullscreenScreenModal({
         fullscreen
         data-hand-ui="true"
         className={cn(
-          'border-0 backdrop-blur-none transition-colors duration-300',
+          'border-0-none transition-colors duration-300',
           theme.canvasBg
         )}
         aria-label={
@@ -341,7 +341,7 @@ export function FullscreenScreenModal({
         {/* Full-Width Borderless Header */}
         <DialogHeader
           className={cn(
-            'border-0 px-4 py-3 backdrop-blur-none transition-colors duration-300 sm:px-6',
+            'border-0 px-4 py-3-none transition-colors duration-300 sm:px-6',
             theme.headerBg
           )}
         >
@@ -365,7 +365,7 @@ export function FullscreenScreenModal({
               </DialogTitle>
               <Badge
                 className={cn(
-                  'rounded-md border-0 px-2 font-mono text-[11px] font-semibold',
+                  'rounded-md border-0 px-2 font-mono text-xs font-semibold',
                   theme.badgeClass
                 )}
               >
@@ -476,7 +476,7 @@ export function FullscreenScreenModal({
                     size="xs"
                     onClick={() => onSelectScreen('router')}
                     className={cn(
-                      'border-0 font-mono text-[11px] tabular-nums',
+                      'border-0 font-mono text-xs tabular-nums',
                       isMain
                         ? 'bg-white text-slate-950 hover:bg-white/90'
                         : cn(theme.elevatedBg, 'text-white/75 hover:text-white')
@@ -492,11 +492,11 @@ export function FullscreenScreenModal({
                         size="xs"
                         onClick={() => onSelectScreen(node.id)}
                         className={cn(
-                          'border-0 font-mono text-[11px] tabular-nums',
+                          'border-0 font-mono text-xs tabular-nums',
                           isCurrent
                             ? 'bg-white text-slate-950 hover:bg-white/90'
                             : !node.online
-                              ? 'bg-white/[0.04] text-white/40 hover:bg-white/10 hover:text-white/75'
+                              ? 'bg-white/[0.04] text-muted-foreground hover:bg-white/10 hover:text-white/75'
                               : cn(theme.elevatedBg, 'text-white/80 hover:text-white')
                         )}
                       >
@@ -511,7 +511,7 @@ export function FullscreenScreenModal({
                     size="xs"
                     onClick={() => onSelectScreen('db-cluster')}
                     className={cn(
-                      'border-0 font-mono text-[11px] tabular-nums',
+                      'border-0 font-mono text-xs tabular-nums',
                       isDbCluster
                         ? 'bg-cyan-300 text-slate-950 hover:bg-cyan-200'
                         : cn(theme.elevatedBg, 'text-cyan-200/85 hover:text-white')
@@ -527,7 +527,7 @@ export function FullscreenScreenModal({
                         size="xs"
                         onClick={() => onSelectScreen(shard.id)}
                         className={cn(
-                          'border-0 font-mono text-[11px] tabular-nums',
+                          'border-0 font-mono text-xs tabular-nums',
                           isCurrent
                             ? 'bg-cyan-300 text-slate-950 hover:bg-cyan-200'
                             : cn(theme.elevatedBg, 'text-cyan-100/75 hover:text-white')
@@ -602,7 +602,7 @@ export function FullscreenScreenModal({
                         <CpuFill className="size-3.5" />
                       </span>
                     </div>
-                    <div className="font-mono text-3xl font-bold tracking-tight tabular-nums text-white">
+                    <div className="font-mono text-3xl font-semibold tracking-tight tabular-nums text-white">
                       {isDbCluster ? (
                         <AnimatedCounter value={dbSummary.qps} />
                       ) : activeDbShard ? (
@@ -634,7 +634,7 @@ export function FullscreenScreenModal({
                     )}
                   >
                     <div className="flex items-center justify-between">
-                      <span className="text-xs font-medium text-white/65">
+                      <span className="text-xs font-medium text-muted-foreground">
                         {isDbCluster
                           ? 'P99 Latency'
                           : activeDbShard
@@ -651,7 +651,7 @@ export function FullscreenScreenModal({
                         )}
                       </span>
                     </div>
-                    <div className="font-mono text-3xl font-bold tracking-tight tabular-nums text-white">
+                    <div className="font-mono text-3xl font-semibold tracking-tight tabular-nums text-white">
                       {isDbCluster ? (
                         <AnimatedCounter
                           value={dbSummary.p99LatencyMs}
@@ -666,7 +666,7 @@ export function FullscreenScreenModal({
                         />
                       )}
                     </div>
-                    <div className="font-mono text-xs tabular-nums text-white/55">
+                    <div className="font-mono text-xs tabular-nums text-muted-foreground">
                       {isDbCluster ? (
                         `${dbSummary.readsPerSec} R / ${dbSummary.writesPerSec} W/s`
                       ) : activeDbShard ? (
@@ -692,7 +692,7 @@ export function FullscreenScreenModal({
                     )}
                   >
                     <div className="flex items-center justify-between">
-                      <span className="text-xs font-medium text-white/65">
+                      <span className="text-xs font-medium text-muted-foreground">
                         {isDbCluster
                           ? 'Cache Hit Ratio'
                           : activeDbShard
@@ -709,7 +709,7 @@ export function FullscreenScreenModal({
                         )}
                       </span>
                     </div>
-                    <div className="font-mono text-3xl font-bold tracking-tight tabular-nums text-white">
+                    <div className="font-mono text-3xl font-semibold tracking-tight tabular-nums text-white">
                       {isDbCluster ? (
                         <AnimatedCounter value={dbSummary.cacheHitPct} decimals={1} suffix="%" />
                       ) : activeDbShard ? (
@@ -717,14 +717,14 @@ export function FullscreenScreenModal({
                       ) : isMain ? (
                         <>
                           <AnimatedCounter value={summary.onlineNodes} />
-                          <span className="text-white/40">/</span>
+                          <span className="text-muted-foreground">/</span>
                           <AnimatedCounter value={summary.totalNodes} />
                         </>
                       ) : (
                         <AnimatedCounter value={nodeTempNum} decimals={1} suffix="°C" />
                       )}
                     </div>
-                    <div className="font-mono text-xs tabular-nums text-white/55">
+                    <div className="font-mono text-xs tabular-nums text-muted-foreground">
                       {isDbCluster ? (
                         <AnimatedCounter
                           value={dbSummary.coolantTempC}
@@ -748,7 +748,7 @@ export function FullscreenScreenModal({
                     )}
                   >
                     <div className="flex items-center justify-between">
-                      <span className="text-xs font-medium text-white/65">
+                      <span className="text-xs font-medium text-muted-foreground">
                         {isDbCluster
                           ? 'Active Connections'
                           : activeDbShard
@@ -761,7 +761,7 @@ export function FullscreenScreenModal({
                         <ActivityFill className="size-3.5" />
                       </span>
                     </div>
-                    <div className="font-mono text-3xl font-bold tracking-tight tabular-nums text-white">
+                    <div className="font-mono text-3xl font-semibold tracking-tight tabular-nums text-white">
                       {isDbCluster ? (
                         <AnimatedCounter value={dbSummary.activeConnections} />
                       ) : activeDbShard ? (
@@ -776,7 +776,7 @@ export function FullscreenScreenModal({
                         />
                       )}
                     </div>
-                    <div className="font-mono text-xs tabular-nums text-white/55">
+                    <div className="font-mono text-xs tabular-nums text-muted-foreground">
                       {isDbCluster ? (
                         `${dbSummary.storageUsedTb} / ${dbSummary.storageTotalTb} TB`
                       ) : activeDbShard ? (
@@ -813,7 +813,7 @@ export function FullscreenScreenModal({
                             ? `${activeDbShard.code} CPU Load & Active Queries`
                             : `Real-Time Load & ${isMain ? 'Throughput' : 'Queue Depth'}`}
                       </span>
-                      <div className="flex items-center gap-3.5 font-mono text-[11px] text-white/60">
+                      <div className="flex items-center gap-3.5 font-mono text-xs text-muted-foreground">
                         <span className={theme.accentText}>■ Load %</span>
                         <span className="text-amber-300">
                           ■{' '}
@@ -825,7 +825,7 @@ export function FullscreenScreenModal({
                                 ? 'Req/1m'
                                 : 'Queue'}
                         </span>
-                        <span className="text-white/40">60fps</span>
+                        <span className="text-muted-foreground">60fps</span>
                       </div>
                     </div>
                     <LiveWaveformChart
@@ -882,7 +882,7 @@ export function FullscreenScreenModal({
                           <span className="text-xs font-semibold text-white/85">
                             Exascale Monoliths
                           </span>
-                          <span className="font-mono text-[11px] tabular-nums text-white/50">
+                          <span className="font-mono text-xs tabular-nums text-muted-foreground">
                             {dbShards.length} racks
                           </span>
                         </div>
@@ -913,7 +913,7 @@ export function FullscreenScreenModal({
                                     <div className="font-mono text-xs font-semibold text-white">
                                       {shard.code}
                                     </div>
-                                    <div className="font-mono text-[10px] text-white/45">
+                                    <div className="font-mono text-xs text-muted-foreground">
                                       {shard.role}
                                     </div>
                                   </div>
@@ -924,7 +924,7 @@ export function FullscreenScreenModal({
                                     trackClassName="h-1.5 bg-black/30"
                                     indicatorClassName={barCls}
                                   />
-                                  <span className="w-10 text-right font-mono text-[11px] font-semibold tabular-nums text-white/90">
+                                  <span className="w-10 text-right font-mono text-xs font-semibold tabular-nums text-white/90">
                                     <AnimatedCounter value={pct} suffix="%" />
                                   </span>
                                 </button>
@@ -939,7 +939,7 @@ export function FullscreenScreenModal({
                           <span className="text-xs font-semibold text-white/85">
                             Monolith Telemetry
                           </span>
-                          <span className="font-mono text-[11px] text-white/45">
+                          <span className="font-mono text-xs text-muted-foreground">
                             {activeDbShard.code}
                           </span>
                         </div>
@@ -950,7 +950,7 @@ export function FullscreenScreenModal({
                               theme.elevatedBg
                             )}
                           >
-                            <dt className="text-white/55">Role</dt>
+                            <dt className="text-muted-foreground">Role</dt>
                             <dd className="font-semibold text-cyan-300">{activeDbShard.role}</dd>
                           </div>
                           <div
@@ -959,7 +959,7 @@ export function FullscreenScreenModal({
                               theme.elevatedBg
                             )}
                           >
-                            <dt className="text-white/55">NVMe IOPS</dt>
+                            <dt className="text-muted-foreground">NVMe IOPS</dt>
                             <dd className="tabular-nums text-white">
                               <AnimatedCounter value={activeDbShard.iops} />
                             </dd>
@@ -970,7 +970,7 @@ export function FullscreenScreenModal({
                               theme.elevatedBg
                             )}
                           >
-                            <dt className="text-white/55">Active Queries</dt>
+                            <dt className="text-muted-foreground">Active Queries</dt>
                             <dd className="tabular-nums text-white">
                               <AnimatedCounter value={activeDbShard.activeQueries} />
                             </dd>
@@ -981,7 +981,7 @@ export function FullscreenScreenModal({
                               theme.elevatedBg
                             )}
                           >
-                            <dt className="text-white/55">Rep Lag</dt>
+                            <dt className="text-muted-foreground">Rep Lag</dt>
                             <dd className="tabular-nums text-white">
                               <AnimatedCounter
                                 value={activeDbShard.replicationLagMs}
@@ -997,9 +997,9 @@ export function FullscreenScreenModal({
                             Recent Shard Queries
                           </span>
                           <ScrollArea className="min-h-0 flex-1">
-                            <div className="flex flex-col gap-1.5 pr-1 font-mono text-[11px]">
+                            <div className="flex flex-col gap-1.5 pr-1 font-mono text-xs">
                               {filteredQueries.length === 0 ? (
-                                <div className="py-4 text-center text-white/45">
+                                <div className="py-4 text-center text-muted-foreground">
                                   No recent queries
                                 </div>
                               ) : (
@@ -1032,7 +1032,7 @@ export function FullscreenScreenModal({
                       <>
                         <div className="flex shrink-0 items-center justify-between">
                           <span className="text-xs font-semibold text-white/85">Cluster Nodes</span>
-                          <span className="font-mono text-[11px] tabular-nums text-white/50">
+                          <span className="font-mono text-xs tabular-nums text-muted-foreground">
                             <AnimatedCounter value={summary.onlineNodes} />/
                             <AnimatedCounter value={summary.totalNodes} /> up
                           </span>
@@ -1040,7 +1040,7 @@ export function FullscreenScreenModal({
                         <ScrollArea className="min-h-0 flex-1">
                           <div className="flex flex-col gap-1.5 pr-1">
                             {nodes.length === 0 ? (
-                              <div className="py-8 text-center font-mono text-xs text-white/50">
+                              <div className="py-8 text-center font-mono text-xs text-muted-foreground">
                                 Syncing nodes...
                               </div>
                             ) : (
@@ -1076,7 +1076,7 @@ export function FullscreenScreenModal({
                                     />
                                     <span
                                       className={cn(
-                                        'w-10 text-right font-mono text-[11px] font-semibold tabular-nums',
+                                        'w-10 text-right font-mono text-xs font-semibold tabular-nums',
                                         !node.online
                                           ? 'text-rose-400'
                                           : node.paused
@@ -1101,7 +1101,7 @@ export function FullscreenScreenModal({
                       <>
                         <div className="flex shrink-0 items-center justify-between">
                           <span className="text-xs font-semibold text-white/85">Node Status</span>
-                          <span className="font-mono text-[11px] text-white/45">
+                          <span className="font-mono text-xs text-muted-foreground">
                             {activeNode!.code}
                           </span>
                         </div>
@@ -1112,7 +1112,7 @@ export function FullscreenScreenModal({
                               theme.elevatedBg
                             )}
                           >
-                            <dt className="text-white/55">Health</dt>
+                            <dt className="text-muted-foreground">Health</dt>
                             <dd
                               className={cn(
                                 'font-semibold',
@@ -1128,7 +1128,7 @@ export function FullscreenScreenModal({
                               theme.elevatedBg
                             )}
                           >
-                            <dt className="text-white/55">Accepting Work</dt>
+                            <dt className="text-muted-foreground">Accepting Work</dt>
                             <dd className="font-semibold text-white">
                               {activeNode!.takesNewWork ? 'YES' : 'NO'}
                             </dd>
@@ -1139,7 +1139,7 @@ export function FullscreenScreenModal({
                               theme.elevatedBg
                             )}
                           >
-                            <dt className="text-white/55">Handled</dt>
+                            <dt className="text-muted-foreground">Handled</dt>
                             <dd className="tabular-nums text-white">
                               <AnimatedCounter value={activeNode!.totalHandled} />
                             </dd>
@@ -1150,11 +1150,11 @@ export function FullscreenScreenModal({
                               theme.elevatedBg
                             )}
                           >
-                            <dt className="text-white/55">Errors</dt>
+                            <dt className="text-muted-foreground">Errors</dt>
                             <dd
                               className={cn(
                                 'tabular-nums font-semibold',
-                                activeNode!.errorCount > 0 ? 'text-rose-400' : 'text-white/55'
+                                activeNode!.errorCount > 0 ? 'text-rose-400' : 'text-muted-foreground'
                               )}
                             >
                               <AnimatedCounter value={activeNode!.errorCount} />
@@ -1167,9 +1167,9 @@ export function FullscreenScreenModal({
                             Recent Hits
                           </span>
                           <ScrollArea className="min-h-0 flex-1">
-                            <div className="flex flex-col gap-1.5 pr-1 font-mono text-[11px]">
+                            <div className="flex flex-col gap-1.5 pr-1 font-mono text-xs">
                               {filteredLogs.length === 0 ? (
-                                <div className="py-4 text-center text-white/45">
+                                <div className="py-4 text-center text-muted-foreground">
                                   No recent hits
                                 </div>
                               ) : (
@@ -1181,7 +1181,7 @@ export function FullscreenScreenModal({
                                       theme.elevatedBg
                                     )}
                                   >
-                                    <span className="text-white/55">{log.timestamp}</span>
+                                    <span className="text-muted-foreground">{log.timestamp}</span>
                                     <span className="text-white/90">
                                       ×{log.routes[activeScreenId] ?? 0}
                                     </span>
@@ -1220,7 +1220,7 @@ export function FullscreenScreenModal({
                       <span className="text-xs font-semibold text-white/85">
                         {isDbScreen ? 'Live Database Query Stream' : 'Recent Activity'}
                       </span>
-                      <span className="font-mono text-[11px] tabular-nums text-white/45">
+                      <span className="font-mono text-xs tabular-nums text-muted-foreground">
                         {isDbScreen
                           ? `${filteredQueries.length} queries`
                           : `${filteredLogs.length} events`}
@@ -1230,7 +1230,7 @@ export function FullscreenScreenModal({
                     <ScrollArea className="min-h-0 flex-1">
                       {isDbScreen ? (
                         filteredQueries.length === 0 ? (
-                          <div className="py-12 text-center text-sm text-white/50">
+                          <div className="py-12 text-center text-sm text-muted-foreground">
                             Waiting for database query events...
                           </div>
                         ) : (
@@ -1247,7 +1247,7 @@ export function FullscreenScreenModal({
                                   <Badge
                                     size="sm"
                                     className={cn(
-                                      'w-16 justify-center rounded-md border-0 font-mono text-[10.5px] font-bold',
+                                      'w-16 justify-center rounded-md border-0 font-mono text-xs font-semibold',
                                       !q.ok
                                         ? 'bg-rose-500 text-white'
                                         : q.op === 'INSERT' || q.op === 'UPDATE'
@@ -1257,11 +1257,11 @@ export function FullscreenScreenModal({
                                   >
                                     {q.op}
                                   </Badge>
-                                  <span className="truncate font-mono text-xs font-medium text-white/90">
+                                  <span className="truncate font-mono text-xs font-normal text-white/90">
                                     {q.targetShard} · {q.rowsAffected} rows · {q.durationMs}ms
                                   </span>
                                 </div>
-                                <span className="shrink-0 font-mono text-[11px] tabular-nums text-white/45">
+                                <span className="shrink-0 font-mono text-xs tabular-nums text-muted-foreground">
                                   {q.timestamp}
                                 </span>
                               </div>
@@ -1269,7 +1269,7 @@ export function FullscreenScreenModal({
                           </div>
                         )
                       ) : filteredLogs.length === 0 ? (
-                        <div className="py-12 text-center text-sm text-white/50">
+                        <div className="py-12 text-center text-sm text-muted-foreground">
                           Waiting for live activity...
                         </div>
                       ) : (
@@ -1323,7 +1323,7 @@ export function FullscreenScreenModal({
                                   <Badge
                                     size="sm"
                                     className={cn(
-                                      'w-12 justify-center rounded-md border-0 font-mono text-[10.5px] font-bold',
+                                      'w-12 justify-center rounded-md border-0 font-mono text-xs font-semibold',
                                       statusCls
                                     )}
                                   >
@@ -1335,13 +1335,13 @@ export function FullscreenScreenModal({
                                   {log.front && (
                                     <Badge
                                       size="sm"
-                                      className="rounded-md border-0 bg-amber-400/20 font-mono text-[10px] font-semibold text-amber-300"
+                                      className="rounded-md border-0 bg-amber-400/20 font-mono text-xs font-semibold text-amber-300"
                                     >
                                       Priority
                                     </Badge>
                                   )}
                                 </div>
-                                <span className="shrink-0 font-mono text-[11px] tabular-nums text-white/45">
+                                <span className="shrink-0 font-mono text-xs tabular-nums text-muted-foreground">
                                   {log.timestamp}
                                 </span>
                               </button>
@@ -1369,13 +1369,13 @@ export function FullscreenScreenModal({
                           </span>
                           <Badge
                             size="sm"
-                            className={cn('border-0 font-mono text-[10.5px]', theme.badgeClass)}
+                            className={cn('border-0 font-mono text-xs', theme.badgeClass)}
                           >
                             {statusLabel}
                           </Badge>
                         </div>
 
-                        <p className="text-xs leading-relaxed text-white/65">
+                        <p className="text-xs leading-relaxed text-muted-foreground">
                           Point the Exascale DB Vault at a real WebSocket stream or REST JSON
                           endpoint to drive all 6 supercomputer rack LCDs, fiber pulses, and
                           workstation screens from live metrics. Automatic simulation takes over
@@ -1467,7 +1467,7 @@ export function FullscreenScreenModal({
                               <AlertTitle className="text-xs font-semibold text-white">
                                 Using Local Simulation Fallback
                               </AlertTitle>
-                              <AlertDescription className="font-mono text-[11px] text-amber-200/85">
+                              <AlertDescription className="font-mono text-xs text-amber-200/85">
                                 {dbSummary.lastError}
                               </AlertDescription>
                             </div>
@@ -1509,19 +1509,19 @@ export function FullscreenScreenModal({
                             size="xs"
                             variant="secondary"
                             onClick={handleCopySchema}
-                            className={cn('border-0 font-mono text-[11px]', theme.elevatedBg)}
+                            className={cn('border-0 font-mono text-xs', theme.elevatedBg)}
                           >
                             {copiedSchema ? 'Copied!' : 'Copy JSON'}
                           </Button>
                         </div>
 
-                        <p className="text-xs text-white/60">
+                        <p className="text-xs text-muted-foreground">
                           Push this JSON over WebSocket or return it from your REST GET route. Any
                           omitted fields smoothly preserve simulated defaults.
                         </p>
 
                         <ScrollArea className="min-h-0 flex-1 rounded-xl bg-[#0e1117] p-3">
-                          <pre className="font-mono text-[11px] leading-relaxed text-cyan-200">
+                          <pre className="font-mono text-xs leading-relaxed text-cyan-200">
                             {DB_SAMPLE_JSON_SCHEMA}
                           </pre>
                         </ScrollArea>

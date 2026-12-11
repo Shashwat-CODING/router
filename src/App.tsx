@@ -679,7 +679,8 @@ export default function App() {
 
   return (
     <TooltipProvider>
-      <main className="relative h-screen w-screen overflow-hidden bg-background">
+      <main className="relative h-[100dvh] w-screen overflow-hidden bg-background">
+        <h1 className="sr-only-heading">Aether Mesh live router visualizer</h1>
         <div
           ref={canvasMountRef}
           className="absolute inset-0 h-full w-full"
@@ -778,7 +779,7 @@ export default function App() {
               aria-label="Show PC and Mobile controls"
               className="h-9 rounded-lg border border-white/12 bg-popover/78 px-3 text-xs font-medium text-foreground shadow-lg backdrop-blur-xl hover:bg-popover"
             >
-              <span className="font-mono font-bold text-sky-400">?</span>
+              <span className="font-mono font-semibold text-sky-400">?</span>
               <span>Controls</span>
             </Button>
           </div>

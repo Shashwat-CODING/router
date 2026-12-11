@@ -24,6 +24,13 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { BunkerTextureSet } from './bunkerTextures';
 import {
+  TextureBuffers,
+  acousticCeilingTile,
+  carpetTile,
+  chooseTextureSize,
+  woodGrain,
+} from './textureRecipes';
+import {
   animateSeatedHumanPose,
   animateWalkingHumanPose,
   ArticulatedHumanParts,
@@ -155,20 +162,62 @@ export function buildMainOffice(
   // ==========================================================================
   // 1. MATERIALS — warmer and brighter than the hall, so the office reads human
   // ==========================================================================
+  // Office-only procedural maps from the pure, tested recipes. Generated once here and
+  // tracked, so dispose() frees them. Small surfaces, so 512px (256px on software GL).
+  const officeTexSize = chooseTextureSize(isSoftwareGl ? 'software' : 'compact', 512);
+  const recipeTex = (
+    data: Uint8ClampedArray,
+    size: number,
+    isColor: boolean,
+    rx: number,
+    ry: number
+  ): THREE.CanvasTexture => {
+    const canvas = document.createElement('canvas');
+    canvas.width = size;
+    canvas.height = size;
+    const ctx = canvas.getContext('2d')!;
+    const img = ctx.createImageData(size, size);
+    img.data.set(data);
+    ctx.putImageData(img, 0, 0);
+    const tex = trackTex(new THREE.CanvasTexture(canvas));
+    tex.wrapS = THREE.RepeatWrapping;
+    tex.wrapT = THREE.RepeatWrapping;
+    tex.repeat.set(rx, ry);
+    tex.colorSpace = isColor ? THREE.SRGBColorSpace : THREE.NoColorSpace;
+    tex.anisotropy = maxAniso;
+    tex.needsUpdate = true;
+    return tex;
+  };
+  const recipeMaps = (buf: TextureBuffers, rx: number, ry: number) => ({
+    map: recipeTex(buf.albedo, buf.width, true, rx, ry),
+    roughnessMap: recipeTex(buf.roughness, buf.width, false, rx, ry),
+    bumpMap: recipeTex(buf.bump, buf.width, false, rx, ry),
+  });
+  // Carpet tiles: 4 tiles per texture, repeated so each tile is roughly 1.9 units square.
+  const carpetMaps = recipeMaps(
+    carpetTile(officeTexSize, officeTexSize, 3101, { tiles: 4, color: [58, 65, 80] }),
+    4,
+    3
+  );
+  const walnutMaps = recipeMaps(woodGrain(officeTexSize, officeTexSize, 5113, { rings: 14 }), 1, 1);
+  const fabricMaps = recipeMaps(
+    carpetTile(officeTexSize, officeTexSize, 7207, { tiles: 8, color: [36, 42, 51] }),
+    1,
+    1
+  );
+  const ceilingMaps = recipeMaps(acousticCeilingTile(officeTexSize, officeTexSize, 8311, { tiles: 2 }), 6, 4);
+
   const floorMat = trackMat(
     new THREE.MeshStandardMaterial({
-      color: 0x3a4150,
-      roughness: 0.82,
-      metalness: 0.04,
-      map: textures.floorAlbedo,
-      bumpMap: textures.floorBump,
-      bumpScale: 0.035,
-      roughnessMap: textures.floorRoughness,
+      color: 0xffffff,
+      roughness: 1,
+      metalness: 0.02,
+      map: carpetMaps.map,
+      bumpMap: carpetMaps.bumpMap,
+      bumpScale: 0.03,
+      roughnessMap: carpetMaps.roughnessMap,
     })
   );
-  if (floorMat.map) {
-    floorMat.map.anisotropy = maxAniso;
-  }
 
   const wallMat = trackMat(
     new THREE.MeshStandardMaterial({ color: 0xc9cdd3, roughness: 0.73, metalness: 0.03 })
@@ -177,7 +226,15 @@ export function buildMainOffice(
     new THREE.MeshStandardMaterial({ color: 0x1f2328, roughness: 0.52, metalness: 0.42 })
   );
   const ceilMat = trackMat(
-    new THREE.MeshStandardMaterial({ color: 0x9aa2ad, roughness: 0.88, metalness: 0.02 })
+    new THREE.MeshStandardMaterial({
+      color: 0xc4c9d0,
+      roughness: 1,
+      metalness: 0.02,
+      map: ceilingMaps.map,
+      roughnessMap: ceilingMaps.roughnessMap,
+      bumpMap: ceilingMaps.bumpMap,
+      bumpScale: 0.02,
+    })
   );
   const panelLightMat = trackMat(
     new THREE.MeshStandardMaterial({
@@ -188,7 +245,15 @@ export function buildMainOffice(
     })
   );
   const woodMat = trackMat(
-    new THREE.MeshStandardMaterial({ color: 0x6b4a35, roughness: 0.58, metalness: 0.05 })
+    new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      roughness: 1,
+      metalness: 0.05,
+      map: walnutMaps.map,
+      roughnessMap: walnutMaps.roughnessMap,
+      bumpMap: walnutMaps.bumpMap,
+      bumpScale: 0.012,
+    })
   );
   const blackMat = trackMat(
     new THREE.MeshStandardMaterial({ color: 0x1f2328, roughness: 0.46, metalness: 0.55 })
@@ -401,7 +466,15 @@ export function buildMainOffice(
   // Chairs: a seat pad + back, one per desk.
   const chairSeatGeo = trackGeo(new THREE.BoxGeometry(0.95, 0.14, 0.95));
   const chairMat = trackMat(
-    new THREE.MeshStandardMaterial({ color: 0x242a33, roughness: 0.72, metalness: 0.12 })
+    new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      roughness: 1,
+      metalness: 0.04,
+      map: fabricMaps.map,
+      roughnessMap: fabricMaps.roughnessMap,
+      bumpMap: fabricMaps.bumpMap,
+      bumpScale: 0.015,
+    })
   );
   const chairs = new THREE.InstancedMesh(chairSeatGeo, chairMat, allDesks.length * 2);
   let chairI = 0;

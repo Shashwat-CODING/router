@@ -61,7 +61,7 @@ export function NodeLabelsOverlay({
               transform: `translate3d(${item.x}px, ${item.y}px, 0) translate(-50%, -100%)`,
             }}
             className={cn(
-              'pointer-events-auto absolute top-0 left-0 cursor-pointer whitespace-nowrap rounded-md px-2 py-0.5 font-mono text-[10px] tracking-wide tabular-nums shadow-md backdrop-blur-md outline-none transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-ring',
+              'pointer-events-auto absolute top-0 left-0 cursor-pointer whitespace-nowrap rounded-md px-2 py-0.5 font-mono text-xs tracking-wide tabular-nums shadow-md backdrop-blur-md outline-none transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-ring',
               surfaceClass
             )}
           >

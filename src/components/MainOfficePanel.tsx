@@ -32,7 +32,7 @@ interface MainOfficePanelProps {
   onClose: () => void;
 }
 
-const LABEL = 'text-[11px] font-medium uppercase tracking-wider text-muted-foreground';
+const LABEL = 'text-xs font-medium uppercase tracking-wider text-muted-foreground';
 const NUM = 'font-mono tabular-nums';
 
 function formatClock(ms: number): string {
@@ -66,7 +66,7 @@ function KpiTile({
       <div className={`mt-1 truncate text-xl font-semibold ${NUM} ${accent ?? 'text-foreground'}`}>
         {value}
       </div>
-      {hint && <div className="mt-0.5 truncate text-[11px] text-muted-foreground">{hint}</div>}
+      {hint && <div className="mt-0.5 truncate text-xs text-muted-foreground">{hint}</div>}
     </div>
   );
 }
@@ -159,7 +159,7 @@ export function MainOfficePanel({
                 DISPATCH DESK
               </Badge>
             </DialogTitle>
-            <p className="text-[11px] text-muted-foreground">
+            <p className="text-xs text-muted-foreground">
               Cache layer, records vault and router section — every read goes cache → database →
               not found.
             </p>
@@ -279,7 +279,7 @@ export function MainOfficePanel({
                       if (e.key === 'Enter') void runLookup(query);
                     }}
                     placeholder="CUS-1001"
-                    className={`mt-1 h-9 w-full rounded-lg border border-white/12 bg-black/35 px-3 text-[13px] ${NUM} text-foreground outline-none placeholder:text-muted-foreground focus:border-sky-400/70 focus:ring-2 focus:ring-sky-400/30`}
+                    className={`mt-1 h-9 w-full rounded-lg border border-border-strong bg-surface-sunken px-3 text-md sm:text-sm pointer-coarse:min-h-11 ${NUM} text-foreground placeholder:text-muted-foreground focus:border-sky-400/70 focus:ring-2 focus:ring-sky-400/30`}
                   />
                 </div>
                 <Button size="sm" onClick={() => void runLookup(query)} disabled={busy}>
@@ -306,7 +306,7 @@ export function MainOfficePanel({
                     <span className={`${NUM} text-[13px] text-foreground`}>
                       {result.status === 'NOT_FOUND' ? result.id : result.record.id}
                     </span>
-                    <span className={`${NUM} text-[11px] text-muted-foreground`}>
+                    <span className={`${NUM} text-xs text-muted-foreground`}>
                       {result.latencyMs.toFixed(0)} ms · source: {result.source}
                     </span>
                   </div>
@@ -341,7 +341,7 @@ export function MainOfficePanel({
                     </div>
                   )}
                   {result.status === 'MISS_DB_HIT' && (
-                    <p className="mt-2 text-[11px] text-amber-300/90">
+                    <p className="mt-2 text-xs text-amber-300/90">
                       Not on the shelf — fetched from the records vault and filed into the cache.
                       Repeat the lookup for a cache hit.
                     </p>
@@ -373,7 +373,7 @@ export function MainOfficePanel({
                                 <Button
                                   variant="ghost"
                                   size="sm"
-                                  className="h-6 px-2 text-[11px]"
+                                  className="h-6 px-2 text-xs"
                                   onClick={() => {
                                     setQuery(rec.id);
                                     void runLookup(rec.id);
@@ -410,7 +410,7 @@ export function MainOfficePanel({
                           <span className={`${NUM} flex-1 truncate text-foreground`}>
                             {entry.recordId}
                           </span>
-                          <span className={`${NUM} text-[11px] text-muted-foreground`}>
+                          <span className={`${NUM} text-xs text-muted-foreground`}>
                             {entry.staffId}
                           </span>
                           <span
@@ -452,7 +452,7 @@ export function MainOfficePanel({
                           {person.state}
                         </Badge>
                       </div>
-                      <div className="mt-0.5 text-[11px] text-muted-foreground">
+                      <div className="mt-0.5 text-xs text-muted-foreground">
                         {person.role} · desk: {person.desk}
                         {person.currentRecordId ? ` · ${person.currentRecordId}` : ''}
                       </div>
@@ -475,7 +475,7 @@ export function MainOfficePanel({
                 <KpiTile label="In queue" value={String(summary.totalInQueue)} />
                 <KpiTile label="Core load" value={`${summary.coreLoad}%`} />
               </div>
-              <p className="mt-2 text-[11px] text-muted-foreground">
+              <p className="mt-2 text-xs text-muted-foreground">
                 Live data from {summary.endpointUrl}
               </p>
 
@@ -603,7 +603,7 @@ export function MainOfficePanel({
                     </div>
 
                     <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
-                      <span className={`${NUM} text-[11px] text-muted-foreground`}>
+                      <span className={`${NUM} text-xs text-muted-foreground`}>
                         last seen {formatClock(new Date(routerProfile.lastSeenAt).getTime())}
                       </span>
                       <Button variant="secondary" size="sm" onClick={onRefreshRouterProfile}>
@@ -614,7 +614,7 @@ export function MainOfficePanel({
                 ) : (
                   <p className="mt-2 text-[13px] text-muted-foreground">Loading device profile…</p>
                 )}
-                <p className="mt-2 text-[11px] text-muted-foreground">
+                <p className="mt-2 text-xs text-muted-foreground">
                   Served through the RouterInfoSource interface — replace DummyRouterInfoSource with
                   an HTTP implementation when the endpoint is available. The swarm metrics above are
                   already live.
