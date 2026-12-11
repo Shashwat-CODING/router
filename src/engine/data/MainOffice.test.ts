@@ -231,3 +231,55 @@ test('the router device profile comes from the RouterInfoSource seam', async () 
   assert.ok((profile?.interfaces.length ?? 0) > 0);
   assert.equal(office.getSnapshot().routerProfile?.id, 'RTR-EDGE-01');
 });
+
+test('onLookup fires exactly once per lookup, with the status the office returned', async () => {
+  const { office } = buildOffice([makeRecord('CUS-1001')]);
+  const seen: Array<{ id: string; status: string }> = [];
+  const unsubscribe = office.onLookup((recordId, result) => {
+    seen.push({ id: recordId, status: result.status });
+  });
+
+  // 1. First read misses the cache and is served by the database.
+  await office.lookup('CUS-1001');
+  // 2. Second read is a cache hit.
+  await office.lookup('CUS-1001');
+  // 3. Unknown id is an explicit not-found.
+  await office.lookup('XYZ-0000');
+
+  assert.deepEqual(seen, [
+    { id: 'CUS-1001', status: 'MISS_DB_HIT' },
+    { id: 'CUS-1001', status: 'HIT' },
+    { id: 'XYZ-0000', status: 'NOT_FOUND' },
+  ]);
+
+  // Unsubscribing stops the events without affecting the lookup itself.
+  unsubscribe();
+  const result = await office.lookup('CUS-1001');
+  assert.equal(result.status, 'HIT');
+  assert.equal(seen.length, 3, 'no further events after unsubscribe');
+});
+
+test('onLookup reports the normalised record id, not the raw input', async () => {
+  const { office } = buildOffice([makeRecord('CUS-1001')]);
+  const ids: string[] = [];
+  office.onLookup((recordId) => ids.push(recordId));
+
+  await office.lookup('  cus-1001  ');
+
+  assert.deepEqual(ids, ['CUS-1001']);
+});
+
+test('dispose drops lookup listeners', async () => {
+  const { office } = buildOffice([makeRecord('CUS-1001')]);
+  let calls = 0;
+  office.onLookup(() => {
+    calls++;
+  });
+
+  await office.lookup('CUS-1001');
+  assert.equal(calls, 1);
+
+  office.dispose();
+  await office.lookup('CUS-1001');
+  assert.equal(calls, 1, 'no events are emitted after dispose');
+});

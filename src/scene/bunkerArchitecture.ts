@@ -5,6 +5,19 @@ export const BUNKER_RADIUS = 26.0;
 export const BUNKER_CEILING_Y = 16.4;
 export const NODE_RING_RADIUS = 9.4;
 
+/**
+ * Which octagon wall carries the MAIN OFFICE portal (south-west diagonal).
+ * Sides 2/4/6 hold the giant curved NOC video walls, side 1 the switchboard corner and
+ * side 3 sits behind the FPP spawn, so side 5 is the only free wall.
+ *
+ * These are duplicated (not imported) from mainOfficeLayout.ts on purpose:
+ * mainOfficeLayout imports BUNKER_RADIUS from this file, so importing back would create
+ * an import cycle. mainOfficeLayout.test.ts asserts the two definitions stay in sync.
+ */
+export const OFFICE_SIDE_INDEX = 5;
+export const OFFICE_PORTAL_HALF_W = 3.55;
+export const OFFICE_PORTAL_HEIGHT = 7.0;
+
 export function computeNodeRingRadius(nodeCount: number): number {
   if (nodeCount <= 7) return 8.8;
   return Math.min(13.6, Math.max(9.2, (nodeCount * 2.55) / (2 * Math.PI) + 5.6));
@@ -836,6 +849,87 @@ export function buildBunkerArchitecture(
       );
       exitStrip.position.set(0, portalH + 0.38, -apothem + 0.68);
       wallGroup.add(exitStrip);
+    } else if (i === OFFICE_SIDE_INDEX) {
+      // Side 5 (South-West): MAIN OFFICE portal. Same 7.1m x 7.0m opening as the north
+      // security portal, but open-plan (no blast door) because it leads to the staffed
+      // office floor rather than the secure vault corridor. Only this side is changed;
+      // every other side keeps its solid wall below.
+      const portalW = OFFICE_PORTAL_HALF_W * 2;
+      const portalH = OFFICE_PORTAL_HEIGHT;
+      const sideWallW = (wallWidth - portalW) * 0.5;
+      const sideOffsetX = portalW * 0.5 + sideWallW * 0.5;
+
+      for (const sideSign of [-1, 1]) {
+        const sideWall = new THREE.Mesh(
+          new THREE.BoxGeometry(sideWallW, BUNKER_CEILING_Y, 1.0),
+          concreteMat
+        );
+        sideWall.position.set(sideSign * sideOffsetX, BUNKER_CEILING_Y * 0.5, -apothem - 0.5);
+        sideWall.receiveShadow = true;
+        wallGroup.add(sideWall);
+
+        const curbW = sideWallW - 0.9;
+        const sideCurb = new THREE.Mesh(
+          new THREE.BoxGeometry(curbW, 0.85, 0.65),
+          darkConcreteMat
+        );
+        sideCurb.position.set(sideSign * (portalW * 0.5 + curbW * 0.5 + 0.1), 0.425, -apothem + 0.3);
+        sideCurb.receiveShadow = true;
+        wallGroup.add(sideCurb);
+      }
+
+      const officeHeaderH = BUNKER_CEILING_Y - portalH;
+      const officeHeader = new THREE.Mesh(
+        new THREE.BoxGeometry(portalW, officeHeaderH, 1.0),
+        concreteMat
+      );
+      officeHeader.position.set(0, portalH + officeHeaderH * 0.5, -apothem - 0.5);
+      officeHeader.receiveShadow = true;
+      wallGroup.add(officeHeader);
+
+      // Brushed-aluminium jambs and lintel framing the opening.
+      for (const sideSign of [-1, 1]) {
+        const jamb = new THREE.Mesh(
+          new THREE.BoxGeometry(0.5, portalH + 0.3, 1.35),
+          charcoalSteelMat
+        );
+        jamb.position.set(sideSign * (portalW * 0.5 + 0.25), (portalH + 0.3) * 0.5, -apothem - 0.12);
+        jamb.castShadow = true;
+        jamb.receiveShadow = true;
+        wallGroup.add(jamb);
+
+        const jambTrim = new THREE.Mesh(
+          new THREE.BoxGeometry(0.14, portalH, 1.42),
+          brushedAlumMat
+        );
+        jambTrim.position.set(sideSign * (portalW * 0.5 + 0.02), portalH * 0.5, -apothem - 0.12);
+        wallGroup.add(jambTrim);
+      }
+
+      const officeLintel = new THREE.Mesh(
+        new THREE.BoxGeometry(portalW + 1.2, 0.7, 1.45),
+        charcoalSteelMat
+      );
+      officeLintel.position.set(0, portalH + 0.3, -apothem - 0.12);
+      officeLintel.castShadow = true;
+      wallGroup.add(officeLintel);
+
+      // Flush steel threshold plate across the office doorway.
+      const officeThreshold = new THREE.Mesh(
+        new THREE.BoxGeometry(portalW + 0.4, 0.04, 1.4),
+        charcoalSteelMat
+      );
+      officeThreshold.position.set(0, 0.012, -apothem - 0.1);
+      officeThreshold.receiveShadow = true;
+      wallGroup.add(officeThreshold);
+
+      // Warm light spilling out of the office, so the doorway reads as occupied.
+      const officeSpill = new THREE.Mesh(
+        new THREE.BoxGeometry(portalW - 0.3, 0.05, 0.08),
+        emergencyStripMat
+      );
+      officeSpill.position.set(0, 0.16, -apothem + 0.64);
+      wallGroup.add(officeSpill);
     } else {
       const wallMesh = new THREE.Mesh(
         new THREE.BoxGeometry(wallWidth, BUNKER_CEILING_Y, 1.0),

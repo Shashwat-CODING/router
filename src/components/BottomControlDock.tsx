@@ -89,6 +89,7 @@ const CAMERA_PRESETS: Array<{ id: CameraPreset; label: string; keyHint: string }
   { id: 'tactical', label: 'Overview', keyHint: '3' },
   { id: 'low-angle', label: 'Roof', keyHint: '4' },
   { id: 'db-vault', label: 'DB Vault', keyHint: '5' },
+  { id: 'main-office', label: 'Main Office', keyHint: '6' },
 ];
 
 const AUDIO_CHANNELS = [

@@ -12,6 +12,7 @@ import {
   CameraPreset,
   HandTrackingFrame,
   ProjectedLabel,
+  RouterSummary,
   ServerNodeState,
 } from '../types/router';
 import {
@@ -50,6 +51,25 @@ import {
   ServerCrewAndRobotsRig,
   buildServerCrewAndRobots,
 } from './serverPersonnelAndRobots';
+import { MainOfficeRig, buildMainOffice } from './mainOffice';
+import {
+  OFFICE_CAMERA_LOOK,
+  OFFICE_CAMERA_STAND,
+  OFFICE_CEILING_Y,
+  OFFICE_END_V,
+  OFFICE_HALF_W,
+  OFFICE_OBSTACLES,
+  OFFICE_PORTAL_HALF_W,
+  OFFICE_SIDE_INDEX,
+  buildCacheRoute,
+  buildFileOnShelfRoute,
+  buildVaultRoute,
+  officeToWorld,
+  officeWallDistance,
+  worldToOffice,
+} from './mainOfficeLayout';
+import { MainOffice, OfficeSnapshot } from '../engine/data/MainOffice';
+import { CourierTask, OfficeCourierPlanner } from '../engine/data/OfficeCourierPlanner';
 
 export interface SceneCallbacks {
   onSelectEntity: (id: string | null) => void;
@@ -297,6 +317,12 @@ export class RouterSceneController {
   private textures: BunkerTextureSet;
   private bunkerRig: BunkerEnvironmentRig;
   private dbVaultRig: DatabaseVaultRig;
+  private mainOfficeRig: MainOfficeRig;
+  /** Assigns each lookup to a clerk or a vault runner (pure, tested separately). */
+  private readonly courierPlanner = new OfficeCourierPlanner({ couriers: 4, clerks: 2 });
+  private office: MainOffice | null = null;
+  private unsubOfficeLookup: (() => void) | null = null;
+  private officeRingRadius: number;
   private mainServer: MainServerRig;
   private nodeRacks: ServerNodeRackRig[] = [];
   private cablePhysics: CablePhysicsSystem;
@@ -551,6 +577,7 @@ export class RouterSceneController {
 
     // 7. Build Main Server & Dynamic Real Swarm Instance Node Racks
     const initialRingR = computeNodeRingRadius(this.sim.nodes.length);
+    this.officeRingRadius = initialRingR;
     const initialPorts = computePortsPerNode(this.sim.nodes.length);
 
     this.mainServer = buildMainServerMonolith(
@@ -592,6 +619,21 @@ export class RouterSceneController {
     // 7c. Build North Utility Hallway, Inter-Room Fiber/Cooling Mains & Exascale Database Vault
     this.dbVaultRig = buildDatabaseVault(this.textures, maxAniso, this.isSoftwareGl);
     this.scene.add(this.dbVaultRig.group);
+
+    // 7d. Build the MAIN OFFICE premises behind the side-5 portal (cache bay, clerk desks,
+    //     live video wall and the couriers that run to the DB vault).
+    this.mainOfficeRig = buildMainOffice(
+      this.textures,
+      maxAniso,
+      this.isSoftwareGl,
+      initialRingR
+    );
+    this.scene.add(this.mainOfficeRig.group);
+    this.mainOfficeRig.onTaskComplete((taskId) => {
+      // complete() frees that walker and returns the next queued errand it can take.
+      const next = this.courierPlanner.complete(taskId);
+      if (next) this.dispatchCourierTask(next);
+    });
 
     this.refreshPickables();
 
@@ -674,12 +716,49 @@ export class RouterSceneController {
     this.tick();
   }
 
+  /**
+   * Link the Main Office data layer to the 3D premises: every lookup becomes a physical
+   * errand. A HIT sends a clerk to the cache shelf; a MISS or NOT_FOUND sends a runner
+   * all the way to the DB vault and back.
+   */
+  public attachOffice(office: MainOffice) {
+    if (this.disposed) return;
+    this.unsubOfficeLookup?.();
+    this.office = office;
+    this.courierPlanner.reset();
+    this.unsubOfficeLookup = office.onLookup((recordId, result) => {
+      const task = this.courierPlanner.onLookup(result, recordId);
+      if (task) this.dispatchCourierTask(task);
+    });
+  }
+
+  /** Build the walking route for a task and hand it to the office rig. */
+  private dispatchCourierTask(task: CourierTask) {
+    if (this.disposed) return;
+    const route =
+      task.kind === 'cache-fetch'
+        ? buildCacheRoute(task.deskIdx, task.shelfSlot ?? 0)
+        : buildVaultRoute(task.deskIdx, this.officeRingRadius);
+    const ok = this.mainOfficeRig.spawnTask(task, route);
+    if (!ok) {
+      // No walker free after all: give the slot back so the planner can re-queue it.
+      this.courierPlanner.complete(task.id);
+    }
+  }
+
+  /** Push fresh office data (and the live router summary) onto the office screens. */
+  public updateOfficeSnapshot(snapshot: OfficeSnapshot, routerSummary: RouterSummary) {
+    if (this.disposed) return;
+    this.mainOfficeRig.setSnapshot(snapshot, routerSummary);
+  }
+
   private refreshPickables() {
     this.pickables = [
       this.bunkerRig.switchboardHitProxy,
       this.mainServer.hitProxy,
       ...this.nodeRacks.map((r) => r.hitProxy),
       ...this.dbVaultRig.hitProxies,
+      ...this.mainOfficeRig.hitProxies,
     ];
     this.screenPickables = [
       ...this.mainServer.screenMeshes,
@@ -698,6 +777,9 @@ export class RouterSceneController {
 
     // 1. Rebuild floor grates, mounting pads & twin liquid-cooling pipes
     this.bunkerRig.rebuildNodeFloorRig(nodeAngles, ringRadius);
+    // The vault runners walk a ring around the racks, so their route has to grow with it.
+    this.officeRingRadius = ringRadius;
+    this.mainOfficeRig.setNodeRingRadius(ringRadius);
 
     // 2. Rebuild Main Server node patch manifolds
     const mainNodePorts = this.mainServer.rebuildNodeManifolds(
@@ -979,6 +1061,34 @@ export class RouterSceneController {
         this.cameraGoal = {
           position: pos,
           target: new THREE.Vector3(0, 3.15, DB_VAULT_END_Z + 1.0),
+        };
+        break;
+      }
+      case 'main-office': {
+        // Stand in the central aisle of the office, facing the video wall on the far wall.
+        const standW = officeToWorld(OFFICE_CAMERA_STAND.u, OFFICE_CAMERA_STAND.v);
+        const lookW = officeToWorld(OFFICE_CAMERA_LOOK.u, OFFICE_CAMERA_LOOK.v);
+        const pos = new THREE.Vector3(standW.x, FPP_EYE_STAND, standW.z);
+        this.constrainInsideRoom(pos, undefined, true);
+        this.fppElevatedHold = false;
+        // Coming from the hall, stage the camera just inside the office portal first so
+        // it glides in through the opening instead of clipping the wall.
+        if (officeWallDistance(this.fppPos.x, this.fppPos.z) < 0.35 && this.cameraMode === 'fpp') {
+          const entryW = officeToWorld(0, 2.4);
+          this.fppPos.set(entryW.x, FPP_EYE_STAND, entryW.z);
+          this.fppFootY = 0;
+          this.fppVel.set(0, 0, 0);
+          const entryLook = computeLookAngles(
+            this.fppPos,
+            new THREE.Vector3(lookW.x, 3.4, lookW.z)
+          );
+          this.fppYaw = this.fppTargetYaw = entryLook.yaw;
+          this.fppPitch = this.fppTargetPitch = entryLook.pitch;
+          this.camera.position.copy(this.fppPos);
+        }
+        this.cameraGoal = {
+          position: pos,
+          target: new THREE.Vector3(lookW.x, 3.4, lookW.z),
         };
         break;
       }
@@ -1578,10 +1688,14 @@ export class RouterSceneController {
     pos: THREE.Vector3,
     maxWallDist: number,
     vel?: THREE.Vector3,
-    skipNorthWall = false
+    skipNorthWall = false,
+    skipOfficeWall = false
   ) {
     for (let pass = 0; pass < 2; pass++) {
       for (let i = skipNorthWall ? 1 : 0; i < OCTAGON_WALL_NORMALS.length; i++) {
+        // Side 5 carries the MAIN OFFICE portal: ignore that wall plane while the player
+        // is lined up with its opening, exactly like the north portal above.
+        if (skipOfficeWall && i === OFFICE_SIDE_INDEX) continue;
         const nx = OCTAGON_WALL_NORMALS[i][0];
         const nz = OCTAGON_WALL_NORMALS[i][1];
         const dist = pos.x * nx + pos.z * nz;
@@ -1625,7 +1739,71 @@ export class RouterSceneController {
     const doorOpenEnough =
       isOrbitTarget || isCrossRoomPreset || this.bunkerRig.getDoorOpenRatio() > 0.35;
 
-    if (pos.z > NORTH_PORTAL_Z + 0.35) {
+    const officeDepth = officeWallDistance(pos.x, pos.z);
+    const officeCeilingClamp = OFFICE_CEILING_Y - (isOrbitTarget ? 0.6 : 1.0);
+    const officeSideClamp = OFFICE_HALF_W - (isOrbitTarget ? 0.8 : 1.2);
+    const officeEndClamp = OFFICE_END_V - (isOrbitTarget ? 0.8 : 1.3);
+
+    if (officeDepth > 0.35) {
+      // ZONE 0: MAIN OFFICE premises (through the side-5 portal).
+      // Worked in the office's own (u, v) frame: u runs along the wall, v into the room.
+      pos.y = THREE.MathUtils.clamp(pos.y, minY, officeCeilingClamp);
+      const local = worldToOffice(pos.x, pos.z);
+      let u = local.u;
+      let v = local.v;
+
+      if (u < -officeSideClamp) u = -officeSideClamp;
+      else if (u > officeSideClamp) u = officeSideClamp;
+      if (v > officeEndClamp) v = officeEndClamp;
+
+      if (collideHardware) {
+        const margin = isOrbitTarget ? 0.5 : 0.85;
+        for (let i = 0; i < OFFICE_OBSTACLES.length; i++) {
+          const box = OFFICE_OBSTACLES[i];
+          if (pos.y > box.maxY) continue;
+          const bMinU = box.minU - margin;
+          const bMaxU = box.maxU + margin;
+          const bMinV = box.minV - margin;
+          const bMaxV = box.maxV + margin;
+          if (u > bMinU && u < bMaxU && v > bMinV && v < bMaxV) {
+            const penLeft = u - bMinU;
+            const penRight = bMaxU - u;
+            const penBack = v - bMinV;
+            const penFront = bMaxV - v;
+            const minPen = Math.min(penLeft, penRight, penBack, penFront);
+            if (minPen === penLeft) u = bMinU;
+            else if (minPen === penRight) u = bMaxU;
+            else if (minPen === penBack) v = bMinV;
+            else v = bMaxV;
+          }
+        }
+      }
+
+      // Outside the portal opening the office's own wall blocks the way back.
+      const portalLaneHalf = OFFICE_PORTAL_HALF_W - (isOrbitTarget ? 0.3 : 0.95);
+      if (Math.abs(u) > portalLaneHalf && v < 0.9) {
+        v = 0.9;
+      }
+
+      const w = officeToWorld(u, v);
+      if (vel) {
+        // Kill the velocity component that pushed us into whatever we just hit.
+        const dx = w.x - pos.x;
+        const dz = w.z - pos.z;
+        const corr = Math.hypot(dx, dz);
+        if (corr > 0.0001) {
+          const nx = dx / corr;
+          const nz = dz / corr;
+          const inward = vel.x * nx + vel.z * nz;
+          if (inward < 0) {
+            vel.x -= inward * nx;
+            vel.z -= inward * nz;
+          }
+        }
+      }
+      pos.x = w.x;
+      pos.z = w.z;
+    } else if (pos.z > NORTH_PORTAL_Z + 0.35) {
       // ZONE 1: Main Octagon Server Hall
       pos.y = THREE.MathUtils.clamp(pos.y, minY, ROOM_MAX_Y);
 
@@ -1672,11 +1850,18 @@ export class RouterSceneController {
         doorOpenEnough &&
         Math.abs(pos.x) <= hallwaySideClamp &&
         pos.y <= hallwayCeilingClamp;
+      // The office portal on side 5 is always open, so let the player step through it
+      // whenever they are lined up with the opening.
+      const officeLocal = worldToOffice(pos.x, pos.z);
+      const inOfficePortalLane =
+        Math.abs(officeLocal.u) <= OFFICE_PORTAL_HALF_W - (isOrbitTarget ? 0.3 : 0.95) &&
+        pos.y <= officeCeilingClamp;
       this.constrainPointInsideOctagon(
         pos,
         isOrbitTarget ? ROOM_TARGET_MAX_WALL_DIST : portalWallDist,
         vel,
-        inPortalLane
+        inPortalLane,
+        inOfficePortalLane
       );
     } else if (pos.z >= HALLWAY_END_Z - 0.35) {
       // ZONE 2: North Utility Hallway (connects Main Hall <-> DB Vault)
@@ -2163,6 +2348,11 @@ export class RouterSceneController {
       );
     }
 
+    // Main office: walkers, binder glow and the seated clerks. The rig does its own
+    // distance LOD, so this is cheap when the camera is out in the hall.
+    this.mainOfficeRig.setRoomLightLevel(lv);
+    this.mainOfficeRig.update(dt, this.elapsed, this.camera.position, this.sim.paused);
+
     this.dbEngine.step(dt, this.elapsed, summary);
     const dbSummary = this.dbEngine.getSummary();
     if (nearDbVault || this.lastScreenUpdate === 0) {
@@ -2462,6 +2652,10 @@ export class RouterSceneController {
     this.nocDisplaysRig.dispose();
     this.crewAndRobotsRig.dispose();
     this.dbVaultRig.dispose();
+    this.mainOfficeRig.dispose();
+    this.unsubOfficeLookup?.();
+    this.unsubOfficeLookup = null;
+    this.office = null;
     this.textures.dispose();
     this.targetBeamLine.geometry.dispose();
     this.targetBeamMat.dispose();

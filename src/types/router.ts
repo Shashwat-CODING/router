@@ -1,4 +1,11 @@
-export type CameraPreset = 'orbital' | 'tactical' | 'core' | 'low-angle' | 'db-vault';
+export type CameraPreset =
+  | 'orbital'
+  | 'tactical'
+  | 'core'
+  | 'low-angle'
+  | 'db-vault'
+  /** Inside the MAIN OFFICE premises, looking at the live video wall. */
+  | 'main-office';
 
 export type CameraMode = 'fpp' | 'orbit';
 

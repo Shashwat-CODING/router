@@ -74,6 +74,13 @@ export class MainOffice {
 
   private readonly now: () => number;
   private readonly listeners = new Set<(snapshot: OfficeSnapshot) => void>();
+  /**
+   * Lookup-event listeners. The 3D office subscribes here to turn each read into a
+   * physical errand (a clerk walking to the cache shelf, or a runner going to the vault).
+   */
+  private readonly lookupListeners = new Set<
+    (recordId: string, result: LookupResult<OfficeRecord>) => void
+  >();
 
   private staff: OfficeStaff[];
   private activity: OfficeActivity[] = [];
@@ -189,6 +196,19 @@ export class MainOffice {
     };
   }
 
+  /**
+   * Subscribe to individual lookups as they complete (one event per lookup, after the
+   * activity log is updated). Returns the unsubscribe function.
+   */
+  public onLookup(
+    fn: (recordId: string, result: LookupResult<OfficeRecord>) => void
+  ): () => void {
+    this.lookupListeners.add(fn);
+    return () => {
+      this.lookupListeners.delete(fn);
+    };
+  }
+
   /** Immutable copy of the office state. */
   public getSnapshot(): OfficeSnapshot {
     return {
@@ -246,6 +266,7 @@ export class MainOffice {
   public dispose(): void {
     this.disposed = true;
     this.listeners.clear();
+    this.lookupListeners.clear();
   }
 
   /**
@@ -293,7 +314,14 @@ export class MainOffice {
       clerk.state = 'idle';
       clerk.currentRecordId = null;
     }
+    this.emitLookup(recordId, result);
     this.emit();
+  }
+
+  /** Fire the lookup event exactly once per completed lookup. */
+  private emitLookup(recordId: string, result: LookupResult<OfficeRecord>): void {
+    if (this.disposed || this.lookupListeners.size === 0) return;
+    this.lookupListeners.forEach((fn) => fn(recordId, result));
   }
 
   private emit(): void {

@@ -214,6 +214,8 @@ export default function App() {
         onPointerLockChange: (locked) => setPointerLocked(locked),
       });
       sceneRef.current = controller;
+      // Link the office data layer to the 3D premises: lookups become walking errands.
+      controller.attachOffice(office);
     } catch {
       setWebglError(true);
     }
@@ -337,6 +339,8 @@ export default function App() {
       setDbSummary(dbEngine.getSummary());
       setDbShards(dbEngine.shards.map((s) => ({ ...s })));
       setDbQueries([...dbEngine.queries]);
+      // Feed the office video wall (office stats + the live router summary).
+      sceneRef.current?.updateOfficeSnapshot(office.getSnapshot(), sim.getSummary());
     }, 250);
 
     return () => {
@@ -428,6 +432,9 @@ export default function App() {
       } else if (e.key === '5') {
         sceneRef.current?.setCameraPreset('db-vault');
         setControls((prev) => ({ ...prev, cameraPreset: 'db-vault' }));
+      } else if (e.key === '6') {
+        sceneRef.current?.setCameraPreset('main-office');
+        setControls((prev) => ({ ...prev, cameraPreset: 'main-office' }));
       } else if (e.key === '+' || e.key === '=') {
         sceneRef.current?.zoomByStep('in');
       } else if (e.key === '-' || e.key === '_') {

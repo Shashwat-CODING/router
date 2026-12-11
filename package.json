@@ -9,7 +9,7 @@
     "preview": "vite preview",
     "clean": "rm -rf dist server.js",
     "lint": "tsc --noEmit",
-    "test": "tsx --test src/scene/databaseVaultLayout.test.ts src/engine/data/CacheLayer.test.ts src/engine/data/MainOffice.test.ts"
+    "test": "tsx --test src/scene/databaseVaultLayout.test.ts src/scene/mainOfficeLayout.test.ts src/scene/mainOfficeConstants.test.ts src/scene/mainOfficeConstants.test.ts src/engine/data/CacheLayer.test.ts src/engine/data/MainOffice.test.ts src/engine/data/OfficeCourierPlanner.test.ts"
   },
   "dependencies": {
     "@base-ui/react": "^1.9.0",
