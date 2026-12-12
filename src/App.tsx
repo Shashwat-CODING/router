@@ -222,7 +222,8 @@ export default function App() {
       sceneRef.current = controller;
       // Link the office data layer to the 3D Main Server & Cache optical conduits.
       controller.attachOffice(office);
-    } catch {
+    } catch (err) {
+      console.error('[RouterScene] 3D scene failed to initialise:', err);
       setWebglError(true);
     }
 

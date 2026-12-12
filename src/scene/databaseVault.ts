@@ -1900,6 +1900,8 @@ export function buildDatabaseVault(
       h: 3.1,
     },
   ];
+  // Collected here and merged into hitProxies/screenPickables once those are declared below.
+  const roofScreenMeshes: THREE.Mesh[] = [];
   roofScreenSpecs.forEach((sc) => {
     const canvas = document.createElement('canvas');
     canvas.width = 1024;
@@ -1952,8 +1954,7 @@ export function buildDatabaseVault(
     scrMesh.userData.screenTarget = 'db-cluster';
     scrMesh.userData.entityId = 'db-cluster';
     tiltGroup.add(scrMesh);
-    hitProxies.push(scrMesh);
-    screenPickables.push(scrMesh);
+    roofScreenMeshes.push(scrMesh);
 
     rig.add(tiltGroup);
     group.add(rig);
@@ -2796,8 +2797,8 @@ export function buildDatabaseVault(
   };
 
   const banks: ExascaleBankHandle[] = [];
-  const hitProxies: THREE.Mesh[] = [wallScreenHit];
-  const screenPickables: THREE.Mesh[] = [wallScreenMesh];
+  const hitProxies: THREE.Mesh[] = [wallScreenHit, ...roofScreenMeshes];
+  const screenPickables: THREE.Mesh[] = [wallScreenMesh, ...roofScreenMeshes];
 
   DB_SHARD_BANKS.forEach((cfg) => {
     const bankGroup = new THREE.Group();
