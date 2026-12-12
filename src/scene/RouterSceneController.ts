@@ -1,9 +1,5 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
-import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
-import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
-import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { DbTelemetryEngine } from '../engine/DbTelemetryEngine';
 import { RouterSimulation } from '../engine/RouterSimulation';
 import { SoundEngine } from '../engine/SoundEngine';
@@ -61,15 +57,11 @@ import {
   OFFICE_OBSTACLES,
   OFFICE_PORTAL_HALF_W,
   OFFICE_SIDE_INDEX,
-  buildCacheRoute,
-  buildFileOnShelfRoute,
-  buildVaultRoute,
   officeToWorld,
   officeWallDistance,
   worldToOffice,
 } from './mainOfficeLayout';
 import { MainOffice, OfficeSnapshot } from '../engine/data/MainOffice';
-import { CourierTask, OfficeCourierPlanner } from '../engine/data/OfficeCourierPlanner';
 
 export interface SceneCallbacks {
   onSelectEntity: (id: string | null) => void;
@@ -311,15 +303,13 @@ export class RouterSceneController {
   private fog: THREE.FogExp2;
   private camera: THREE.PerspectiveCamera;
   private controls: OrbitControls;
-  private composer: EffectComposer | null = null;
-  private bloomPass: UnrealBloomPass | null = null;
+  private shadowTexelZ = 0.03;
+  private lastShadowZ = Number.NaN;
 
   private textures: BunkerTextureSet;
   private bunkerRig: BunkerEnvironmentRig;
   private dbVaultRig: DatabaseVaultRig;
   private mainOfficeRig: MainOfficeRig;
-  /** Assigns each lookup to a clerk or a vault runner (pure, tested separately). */
-  private readonly courierPlanner = new OfficeCourierPlanner({ couriers: 4, clerks: 2 });
   private office: MainOffice | null = null;
   private unsubOfficeLookup: (() => void) | null = null;
   private officeRingRadius: number;
@@ -466,8 +456,8 @@ export class RouterSceneController {
     this.scene.environment = this.envRenderTarget.texture;
     this.scene.environmentIntensity = 0.62;
 
-    // 3. First-Person Player (FPP) Default Camera (tight near/far = crisp depth precision across both rooms!)
-    this.camera = new THREE.PerspectiveCamera(FPP_BASE_FOV, width / height, 0.28, 138);
+    // 3. First-Person Player (FPP) Default Camera (tight near/far = crisp depth precision across all 3 rooms!)
+    this.camera = new THREE.PerspectiveCamera(FPP_BASE_FOV, width / height, 0.35, 148);
     this.camera.rotation.order = 'YXZ';
     this.fppPos.copy(FPP_SPAWN_POS);
     const spawnLook = computeLookAngles(FPP_SPAWN_POS, FPP_SPAWN_LOOK);
@@ -496,26 +486,29 @@ export class RouterSceneController {
     window.addEventListener('blur', this.onPlayerBlur);
     document.addEventListener('pointerlockchange', this.onPointerLockChange);
 
-    // 4. High-Efficiency Overhead Data-Hall Lighting Rig (Single Crisp 2K Shadow Map + HDR PMREM Reflections)
+    // 4. High-Efficiency Overhead Data-Hall Lighting Rig (Texel-Snapped 2K Shadow Map + HDR PMREM Reflections)
     this.hemiLight = new THREE.HemisphereLight(0xdce8f7, 0x202732, 0.46);
     this.scene.add(this.hemiLight);
 
     this.overheadDirLight = new THREE.DirectionalLight(0xf6f8fc, 1.25);
-    this.overheadDirLight.position.set(11.5, BUNKER_CEILING_Y - 0.5, 11.0);
+    this.overheadDirLight.position.set(0, BUNKER_CEILING_Y - 0.5, 12.0);
     if (!this.isSoftwareGl) {
       const mainShadowSize = isCompactGpu ? 1024 : 2048;
       this.overheadDirLight.castShadow = true;
       this.overheadDirLight.shadow.mapSize.set(mainShadowSize, mainShadowSize);
-      const d = 22.0;
+      const d = 24.0;
       this.overheadDirLight.shadow.camera.left = -d;
       this.overheadDirLight.shadow.camera.right = d;
       this.overheadDirLight.shadow.camera.top = d;
       this.overheadDirLight.shadow.camera.bottom = -d;
       this.overheadDirLight.shadow.camera.near = 1.5;
-      this.overheadDirLight.shadow.camera.far = 40;
-      this.overheadDirLight.shadow.bias = -0.00028;
-      this.overheadDirLight.shadow.normalBias = 0.028;
+      this.overheadDirLight.shadow.camera.far = 44;
+      this.overheadDirLight.shadow.bias = -0.00038;
+      this.overheadDirLight.shadow.normalBias = 0.032;
       this.overheadDirLight.shadow.radius = 2.0;
+      const elev = BUNKER_CEILING_Y - 0.5;
+      const cosPitch = elev / Math.hypot(elev, 12.0);
+      this.shadowTexelZ = (2 * d) / mainShadowSize / Math.max(0.2, cosPitch);
     }
     this.scene.add(this.overheadDirLight);
     this.scene.add(this.overheadDirLight.target);
@@ -623,8 +616,8 @@ export class RouterSceneController {
     this.dbVaultRig = buildDatabaseVault(this.textures, maxAniso, this.isSoftwareGl);
     this.scene.add(this.dbVaultRig.group);
 
-    // 7d. Build the MAIN OFFICE premises behind the side-5 portal (cache bay, clerk desks,
-    //     live video wall and the couriers that run to the DB vault).
+    // 7d. Build the MAIN OFFICE suite behind the side-5 portal (Flagship Main Server,
+    //     L1 Cache Storage Array, live optical data conduits, 4 calm workstations & video wall).
     this.mainOfficeRig = buildMainOffice(
       this.textures,
       maxAniso,
@@ -632,11 +625,6 @@ export class RouterSceneController {
       initialRingR
     );
     this.scene.add(this.mainOfficeRig.group);
-    this.mainOfficeRig.onTaskComplete((taskId) => {
-      // complete() frees that walker and returns the next queued errand it can take.
-      const next = this.courierPlanner.complete(taskId);
-      if (next) this.dispatchCourierTask(next);
-    });
 
     this.refreshPickables();
 
@@ -675,30 +663,8 @@ export class RouterSceneController {
     this.targetBeamLine.frustumCulled = false;
     this.scene.add(this.targetBeamLine);
 
-    // 10. Fast HDR HalfFloat 2x MSAA EffectComposer + Half-Res Selective Bloom (Zero White-Room Glare!)
+    // 10. Precompile shaders for direct hardware-antialiased rendering (zero MSAA HalfFloat composer flicker!)
     if (!this.isSoftwareGl) {
-      const dpr = this.renderer.getPixelRatio();
-      const rt = new THREE.WebGLRenderTarget(
-        Math.max(1, Math.floor(width * dpr)),
-        Math.max(1, Math.floor(height * dpr)),
-        {
-          type: THREE.HalfFloatType,
-          samples: isCompactGpu ? 0 : 2,
-        }
-      );
-      this.composer = new EffectComposer(this.renderer, rt);
-      this.composer.setPixelRatio(dpr);
-      this.composer.setSize(width, height);
-      this.composer.addPass(new RenderPass(this.scene, this.camera));
-
-      this.bloomPass = new UnrealBloomPass(
-        new THREE.Vector2(Math.max(1, Math.floor(width * 0.5)), Math.max(1, Math.floor(height * 0.5))),
-        0.16,
-        0.32,
-        1.14
-      );
-      this.composer.addPass(this.bloomPass);
-      this.composer.addPass(new OutputPass());
       this.renderer.compile(this.scene, this.camera);
     }
 
@@ -720,33 +686,17 @@ export class RouterSceneController {
   }
 
   /**
-   * Link the Main Office data layer to the 3D premises: every lookup becomes a physical
-   * errand. A HIT sends a clerk to the cache shelf; a MISS or NOT_FOUND sends a runner
-   * all the way to the DB vault and back.
+   * Link the Main Office data layer to the 3D optical conduits: every lookup fires live
+   * pulses across the Flagship Main Server <-> L1 Cache Storage Bus, falling back along
+   * the overhead optical trunk to the Exascale DB Vault on cache misses.
    */
   public attachOffice(office: MainOffice) {
     if (this.disposed) return;
     this.unsubOfficeLookup?.();
     this.office = office;
-    this.courierPlanner.reset();
     this.unsubOfficeLookup = office.onLookup((recordId, result) => {
-      const task = this.courierPlanner.onLookup(result, recordId);
-      if (task) this.dispatchCourierTask(task);
+      this.mainOfficeRig.triggerLookupPulse(recordId, result);
     });
-  }
-
-  /** Build the walking route for a task and hand it to the office rig. */
-  private dispatchCourierTask(task: CourierTask) {
-    if (this.disposed) return;
-    const route =
-      task.kind === 'cache-fetch'
-        ? buildCacheRoute(task.deskIdx, task.shelfSlot ?? 0)
-        : buildVaultRoute(task.deskIdx, this.officeRingRadius);
-    const ok = this.mainOfficeRig.spawnTask(task, route);
-    if (!ok) {
-      // No walker free after all: give the slot back so the planner can re-queue it.
-      this.courierPlanner.complete(task.id);
-    }
   }
 
   /** Push fresh office data (and the live router summary) onto the office screens. */
@@ -768,6 +718,7 @@ export class RouterSceneController {
       ...this.nodeRacks.flatMap((r) => r.screenMeshes),
       ...this.nocDisplaysRig.screenPickables,
       ...this.dbVaultRig.screenPickables,
+      ...this.mainOfficeRig.screenPickables,
     ];
   }
 
@@ -1068,10 +1019,13 @@ export class RouterSceneController {
         break;
       }
       case 'main-office': {
-        // Stand in the central aisle of the office, facing the video wall on the far wall.
+        // Stand inside the grand entrance plaza looking squarely at the towering 10.6m Key Master Server,
+        // sweeping catenary ceiling/cache cables, live desks, and panoramic cinema live-request walls.
         const standW = officeToWorld(OFFICE_CAMERA_STAND.u, OFFICE_CAMERA_STAND.v);
         const lookW = officeToWorld(OFFICE_CAMERA_LOOK.u, OFFICE_CAMERA_LOOK.v);
-        const pos = new THREE.Vector3(standW.x, FPP_EYE_STAND, standW.z);
+        const standY = this.cameraMode === 'fpp' ? FPP_EYE_STAND : 5.4;
+        const lookY = this.cameraMode === 'fpp' ? 4.4 : 5.1;
+        const pos = new THREE.Vector3(standW.x, standY, standW.z);
         this.constrainInsideRoom(pos, undefined, true);
         this.fppElevatedHold = false;
         // Coming from the hall, stage the camera just inside the office portal first so
@@ -1083,7 +1037,7 @@ export class RouterSceneController {
           this.fppVel.set(0, 0, 0);
           const entryLook = computeLookAngles(
             this.fppPos,
-            new THREE.Vector3(lookW.x, 3.4, lookW.z)
+            new THREE.Vector3(lookW.x, lookY, lookW.z)
           );
           this.fppYaw = this.fppTargetYaw = entryLook.yaw;
           this.fppPitch = this.fppTargetPitch = entryLook.pitch;
@@ -1091,7 +1045,7 @@ export class RouterSceneController {
         }
         this.cameraGoal = {
           position: pos,
-          target: new THREE.Vector3(lookW.x, 3.4, lookW.z),
+          target: new THREE.Vector3(lookW.x, lookY, lookW.z),
         };
         break;
       }
@@ -1147,6 +1101,24 @@ export class RouterSceneController {
     if (id === 'router') {
       this.setCameraPreset('core');
       return;
+    }
+    if (id === 'office-main-server' || id === 'office-cache-storage') {
+      const officeTarget = this.mainOfficeRig.getFocusTarget(id);
+      if (officeTarget) {
+        if (this.cameraMode === 'fpp') {
+          officeTarget.position.y = FPP_EYE_STAND;
+          if (officeWallDistance(this.fppPos.x, this.fppPos.z) < 0.35) {
+            const entryW = officeToWorld(0, 2.4);
+            this.fppPos.set(entryW.x, FPP_EYE_STAND, entryW.z);
+            this.fppFootY = 0;
+            this.fppVel.set(0, 0, 0);
+          }
+        }
+        this.constrainInsideRoom(officeTarget.position, undefined, true);
+        this.fppElevatedHold = false;
+        this.cameraGoal = officeTarget;
+        return;
+      }
     }
     if (id === 'db-cluster' || id.startsWith('db-exa-')) {
       const dbTarget = this.dbVaultRig.getFocusTarget(id);
@@ -2122,16 +2094,6 @@ export class RouterSceneController {
     this.camera.updateProjectionMatrix();
     this.renderer.setPixelRatio(dpr);
     this.renderer.setSize(width, height);
-    if (this.composer) {
-      this.composer.setPixelRatio(dpr);
-      this.composer.setSize(width, height);
-    }
-    if (this.bloomPass) {
-      this.bloomPass.resolution.set(
-        Math.max(1, Math.floor(width * 0.5)),
-        Math.max(1, Math.floor(height * 0.5))
-      );
-    }
   };
 
   private onWebglContextLost = (e: Event) => {
@@ -2289,12 +2251,16 @@ export class RouterSceneController {
       this.sound.playDoorSlide(doorRes.edge === 'opening');
     }
 
-    // Dynamic 2K shadow frustum smoothly tracks player Z across Main Hall & DB Vault
+    // Texel-snapped 2K shadow frustum tracks player Z across Main Hall & DB Vault with ZERO shimmer/flicker!
     if (!this.isSoftwareGl) {
-      const shadowZ = THREE.MathUtils.clamp(this.camera.position.z, -56, 0);
-      this.overheadDirLight.position.set(11.5, BUNKER_CEILING_Y - 0.5, shadowZ + 11.0);
-      this.overheadDirLight.target.position.set(0, 0, shadowZ);
-      this.overheadDirLight.target.updateMatrixWorld();
+      const clampedZ = THREE.MathUtils.clamp(this.camera.position.z, -56, 0);
+      const snappedZ = Math.round(clampedZ / this.shadowTexelZ) * this.shadowTexelZ;
+      if (snappedZ !== this.lastShadowZ) {
+        this.lastShadowZ = snappedZ;
+        this.overheadDirLight.position.set(0, BUNKER_CEILING_Y - 0.5, snappedZ + 12.0);
+        this.overheadDirLight.target.position.set(0, 0, snappedZ);
+        this.overheadDirLight.target.updateMatrixWorld();
+      }
     }
 
     const activeHover = this.handHoveredId ?? this.externalHoverId ?? this.hoveredId;
@@ -2354,7 +2320,13 @@ export class RouterSceneController {
     // Main office: walkers, binder glow and the seated clerks. The rig does its own
     // distance LOD, so this is cheap when the camera is out in the hall.
     this.mainOfficeRig.setRoomLightLevel(lv);
-    this.mainOfficeRig.update(dt, this.elapsed, this.camera.position, this.sim.paused);
+    this.mainOfficeRig.update(
+      dt,
+      this.elapsed,
+      this.camera.position,
+      this.sim.paused,
+      this.fanRgbOn
+    );
 
     this.dbEngine.step(dt, this.elapsed, summary);
     const dbSummary = this.dbEngine.getSummary();
@@ -2535,11 +2507,7 @@ export class RouterSceneController {
       this.emitProjectedLabels(summary.coreLoad);
     }
 
-    if (this.composer && !this.isSoftwareGl) {
-      this.composer.render();
-    } else {
-      this.renderer.render(this.scene, this.camera);
-    }
+    this.renderer.render(this.scene, this.camera);
 
     if (this.isSoftwareGl) {
       this.afterDraw(this.tick);
@@ -2675,7 +2643,6 @@ export class RouterSceneController {
     });
 
     this.envRenderTarget.dispose();
-    this.composer?.dispose();
     this.renderer.dispose();
     if (dom.parentNode === this.container) {
       this.container.removeChild(dom);

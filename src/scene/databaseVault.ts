@@ -43,8 +43,13 @@ import {
   animateWalkingHumanPose,
   createPlyTechnicianKit,
   createSculptedRobotKit,
+  dampRot,
   loadSharedSloydHumanRaw,
 } from './serverPersonnelAndRobots';
+import {
+  ArmoredFiberCableSpec,
+  buildArmoredFiberCableBatch,
+} from './armoredFiberCables';
 
 export {
   NORTH_PORTAL_Z,
@@ -87,6 +92,8 @@ interface ExascaleBankHandle {
   facingSign: 1 | -1;
   statusBarMat: THREE.MeshStandardMaterial;
   rackGlowMat: THREE.MeshStandardMaterial;
+  fanRingMat: THREE.MeshStandardMaterial;
+  fanRotors: THREE.Group[];
   screenCtx: CanvasRenderingContext2D;
   screenTex: THREE.CanvasTexture;
   hitProxy: THREE.Mesh;
@@ -729,6 +736,66 @@ function drawRackHeaderOled(ctx: CanvasRenderingContext2D, shard: DbShardNodeSta
 }
 
 /**
+ * Draws the live Coolant Distribution Unit (CDU) thermal & hydraulic flow monitor (512x256 POT).
+ */
+function drawCduTelemetryScreen(ctx: CanvasRenderingContext2D, summary: DbClusterSummary) {
+  const W = 512;
+  const H = 256;
+  ctx.fillStyle = '#050b14';
+  ctx.fillRect(0, 0, W, H);
+
+  ctx.fillStyle = '#0c1a2e';
+  ctx.fillRect(0, 0, W, 48);
+  ctx.fillStyle = '#0284c7';
+  ctx.fillRect(0, 46, W, 3);
+
+  ctx.textAlign = 'left';
+  ctx.fillStyle = '#f8fafc';
+  ctx.font = '800 22px "JetBrains Mono", monospace';
+  ctx.fillText('CDU-01 LIQUID COOLING', 18, 31);
+
+  const hotWarn = summary.coolantTempC > 28;
+  ctx.fillStyle = hotWarn ? '#f59e0b' : '#10b981';
+  ctx.fillRect(W - 122, 11, 106, 26);
+  ctx.fillStyle = '#040812';
+  ctx.textAlign = 'center';
+  ctx.font = '800 15px "JetBrains Mono", monospace';
+  ctx.fillText(hotWarn ? 'BOOST' : 'NOMINAL', W - 69, 29);
+
+  const supplyC = Math.max(16.0, summary.coolantTempC - 4.2);
+  const returnC = summary.coolantTempC + 2.8;
+  const flowLpm = Math.round(285 + (summary.qps / 9000) * 145);
+  const pressureBar = (2.35 + (flowLpm - 285) * 0.0025).toFixed(2);
+
+  const cards = [
+    { label: 'SUPPLY', value: `${supplyC.toFixed(1)}°C`, col: '#38bdf8' },
+    { label: 'RETURN', value: `${returnC.toFixed(1)}°C`, col: '#f87171' },
+    { label: 'FLOW RATE', value: `${flowLpm} L/m`, col: '#34d399' },
+    { label: 'LOOP BAR', value: `${pressureBar} bar`, col: '#a78bfa' },
+  ];
+
+  cards.forEach((c, idx) => {
+    const col = idx % 2;
+    const row = Math.floor(idx / 2);
+    const x = 18 + col * 244;
+    const y = 62 + row * 90;
+    ctx.fillStyle = '#0d1729';
+    ctx.fillRect(x, y, 232, 78);
+    ctx.fillStyle = c.col;
+    ctx.fillRect(x, y, 6, 78);
+
+    ctx.textAlign = 'left';
+    ctx.fillStyle = '#94a3b8';
+    ctx.font = '700 14px "JetBrains Mono", monospace';
+    ctx.fillText(c.label, x + 18, y + 26);
+
+    ctx.fillStyle = '#f8fafc';
+    ctx.font = '800 30px "JetBrains Mono", monospace';
+    ctx.fillText(c.value, x + 18, y + 63);
+  });
+}
+
+/**
  * Creates a sculpted curved-arch brushed-silver trim bar matching the top/bottom glass-door
  * curved framing visible on every server rack in the reference image.
  */
@@ -843,6 +910,9 @@ export function buildDatabaseVault(
       transparent: true,
       opacity: 0.16,
       depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -2,
     })
   );
 
@@ -925,6 +995,9 @@ export function buildDatabaseVault(
       bumpScale: 0.04,
       roughness: 0.52,
       metalness: 0.62,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -2,
     })
   );
 
@@ -964,6 +1037,54 @@ export function buildDatabaseVault(
       color: 0xdc2626,
       roughness: 0.28,
       metalness: 0.48,
+    })
+  );
+
+  const valveYellowMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: 0xeab308,
+      roughness: 0.34,
+      metalness: 0.42,
+    })
+  );
+
+  const brassMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: 0xc8a44d,
+      roughness: 0.28,
+      metalness: 0.86,
+    })
+  );
+
+  const fireRedMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: 0xb91c1c,
+      roughness: 0.26,
+      metalness: 0.42,
+    })
+  );
+
+  const copperBusMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: 0xb87333,
+      roughness: 0.28,
+      metalness: 0.88,
+    })
+  );
+
+  const deskMatLeather = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: 0x1e293b,
+      roughness: 0.72,
+      metalness: 0.08,
+    })
+  );
+
+  const mugCeramicMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: 0xe2e8f0,
+      roughness: 0.22,
+      metalness: 0.05,
     })
   );
 
@@ -1219,11 +1340,11 @@ export function buildDatabaseVault(
   const hallMidZ = (NORTH_PORTAL_Z + HALLWAY_END_Z) * 0.5;
 
   const hallFloor = new THREE.Mesh(
-    trackGeo(new THREE.PlaneGeometry(HALLWAY_HALF_W * 2 + 0.4, hallLen + 0.6)),
+    trackGeo(new THREE.PlaneGeometry(HALLWAY_HALF_W * 2 + 0.4, hallLen + 0.02)),
     hallFloorMat
   );
   hallFloor.rotation.x = -Math.PI / 2;
-  hallFloor.position.set(0, 0.005, hallMidZ);
+  hallFloor.position.set(0, 0.025, hallMidZ + 0.01);
   hallFloor.receiveShadow = true;
   group.add(hallFloor);
 
@@ -1326,12 +1447,12 @@ export function buildDatabaseVault(
       group.add(pilaster);
     }
 
-    // Recessed square enterprise LED ceiling troffer + brushed frame
+    // Recessed square enterprise LED ceiling troffer + brushed frame (cleanly below ceiling -> zero Z-fighting)
     const trofferFrame = new THREE.Mesh(
-      trackGeo(new THREE.BoxGeometry(1.48, 0.05, 1.48)),
+      trackGeo(new THREE.BoxGeometry(1.48, 0.06, 1.48)),
       brushedSilverMat
     );
-    trofferFrame.position.set(0, HALLWAY_CEILING_Y - 0.02, hz);
+    trofferFrame.position.set(0, HALLWAY_CEILING_Y - 0.045, hz);
     group.add(trofferFrame);
 
     const trofferFace = new THREE.Mesh(
@@ -1339,7 +1460,7 @@ export function buildDatabaseVault(
       trofferLedMat
     );
     trofferFace.rotation.x = Math.PI / 2;
-    trofferFace.position.set(0, HALLWAY_CEILING_Y - 0.05, hz);
+    trofferFace.position.set(0, HALLWAY_CEILING_Y - 0.082, hz);
     group.add(trofferFace);
 
     // Subtle crisp ceiling light reflection on glossy white hallway floor
@@ -1348,7 +1469,7 @@ export function buildDatabaseVault(
       floorSpecularMat
     );
     floorRefl.rotation.x = -Math.PI / 2;
-    floorRefl.position.set(0, 0.014, hz);
+    floorRefl.position.set(0, 0.036, hz);
     group.add(floorRefl);
   }
 
@@ -1411,7 +1532,7 @@ export function buildDatabaseVault(
     vaultFloorMat
   );
   vaultFloor.rotation.x = -Math.PI / 2;
-  vaultFloor.position.set(0, 0.004, vaultMidZ);
+  vaultFloor.position.set(0, 0.025, vaultMidZ);
   vaultFloor.receiveShadow = true;
   group.add(vaultFloor);
 
@@ -1423,7 +1544,7 @@ export function buildDatabaseVault(
         floorGrateMat
       );
       grate.rotation.x = -Math.PI / 2;
-      grate.position.set(side * (AISLE_RACK_CENTER_X - RACK_DEPTH_X * 0.5 - 0.58), 0.018, bank.z);
+      grate.position.set(side * (AISLE_RACK_CENTER_X - RACK_DEPTH_X * 0.5 - 0.58), 0.038, bank.z);
       grate.receiveShadow = true;
       group.add(grate);
     }
@@ -1433,7 +1554,7 @@ export function buildDatabaseVault(
       floorGrateMat
     );
     rearGrate.rotation.x = -Math.PI / 2;
-    rearGrate.position.set(side * (5.55 - RACK_DEPTH_X * 0.5 - 0.56), 0.018, HALLWAY_END_Z - 22.4);
+    rearGrate.position.set(side * (5.55 - RACK_DEPTH_X * 0.5 - 0.56), 0.038, HALLWAY_END_Z - 22.4);
     rearGrate.receiveShadow = true;
     group.add(rearGrate);
   }
@@ -1466,10 +1587,10 @@ export function buildDatabaseVault(
   trofferZSteps.forEach((tz) => {
     for (const tx of [-8.2, 0, 8.2]) {
       const frame = new THREE.Mesh(
-        trackGeo(new THREE.BoxGeometry(1.56, 0.05, 1.56)),
+        trackGeo(new THREE.BoxGeometry(1.56, 0.06, 1.56)),
         brushedSilverMat
       );
-      frame.position.set(tx, DB_VAULT_CEILING_Y - 0.025, tz);
+      frame.position.set(tx, DB_VAULT_CEILING_Y - 0.045, tz);
       group.add(frame);
 
       const led = new THREE.Mesh(
@@ -1477,7 +1598,7 @@ export function buildDatabaseVault(
         trofferLedMat
       );
       led.rotation.x = Math.PI / 2;
-      led.position.set(tx, DB_VAULT_CEILING_Y - 0.055, tz);
+      led.position.set(tx, DB_VAULT_CEILING_Y - 0.082, tz);
       group.add(led);
 
       // Clean mirrored luminous square reflection on the glossy white center aisle floor (matches photo!)
@@ -1487,7 +1608,7 @@ export function buildDatabaseVault(
           floorSpecularMat
         );
         refl.rotation.x = -Math.PI / 2;
-        refl.position.set(0, 0.016, tz);
+        refl.position.set(0, 0.036, tz);
         group.add(refl);
       }
     }
@@ -1573,8 +1694,423 @@ export function buildDatabaseVault(
   );
   group.add(southSoffit);
 
+  // Vault Roof Tech Gallery: Structural Steel Trusses, Illuminated Skyway Ribs, 4 Ceiling Turbines & 4 Suspended Roof Telemetry Screens
+  const vaultRoofFans: Array<{ rotor: THREE.Group; ringMat: THREE.MeshStandardMaterial; dir: number }> = [];
+  const vaultRoofTrussZ = [
+    HALLWAY_END_Z - 3.0,
+    HALLWAY_END_Z - 8.2,
+    HALLWAY_END_Z - 13.4,
+    HALLWAY_END_Z - 18.6,
+    HALLWAY_END_Z - 23.6,
+  ];
+  const roofGlowAccentMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: 0x38bdf8,
+      emissive: 0x0ea5e9,
+      emissiveIntensity: 1.45,
+      roughness: 0.2,
+    })
+  );
+  vaultRoofTrussZ.forEach((tz) => {
+    // Deep transverse roof truss beam + brushed aluminum flange
+    const beam = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(DB_VAULT_HALF_W * 2 - 0.6, 0.56, 0.36)),
+      darkTrimMat
+    );
+    beam.position.set(0, DB_VAULT_CEILING_Y - 0.32, tz);
+    group.add(beam);
+
+    const flange = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(DB_VAULT_HALF_W * 2 - 0.8, 0.08, 0.48)),
+      brushedSilverMat
+    );
+    flange.position.set(0, DB_VAULT_CEILING_Y - 0.62, tz);
+    group.add(flange);
+
+    // Subtle illuminated cyan architectural beam strip
+    const glowBar = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(DB_VAULT_HALF_W * 2 - 2.4, 0.04, 0.06)),
+      roofGlowAccentMat
+    );
+    glowBar.position.set(0, DB_VAULT_CEILING_Y - 0.67, tz);
+    group.add(glowBar);
+  });
+
+  // Longitudinal upper skyway I-beams & illuminated upper wall pilasters (y = 6.2..13.5m)
+  for (const lx of [-8.8, -3.4, 3.4, 8.8]) {
+    const lBeam = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(0.32, 0.44, DB_VAULT_DEPTH - 0.8)),
+      darkTrimMat
+    );
+    lBeam.position.set(lx, DB_VAULT_CEILING_Y - 0.28, vaultMidZ);
+    group.add(lBeam);
+  }
+  for (const side of [-1, 1]) {
+    // Upper architectural gallery catwalk ledge & safety rail
+    const ledge = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(0.95, 0.14, DB_VAULT_DEPTH - 1.2)),
+      darkTrimMat
+    );
+    ledge.position.set(side * (DB_VAULT_HALF_W - 0.52), 7.8, vaultMidZ);
+    group.add(ledge);
+
+    const rail = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(0.06, 0.08, DB_VAULT_DEPTH - 1.2)),
+      brushedSilverMat
+    );
+    rail.position.set(side * (DB_VAULT_HALF_W - 0.94), 8.75, vaultMidZ);
+    group.add(rail);
+
+    for (const tz of vaultRoofTrussZ) {
+      const pilaster = new THREE.Mesh(
+        trackGeo(new THREE.BoxGeometry(0.54, DB_VAULT_CEILING_Y - 0.4, 0.64)),
+        darkTrimMat
+      );
+      pilaster.position.set(side * (DB_VAULT_HALF_W - 0.24), DB_VAULT_CEILING_Y * 0.5, tz);
+      group.add(pilaster);
+    }
+  }
+
+  // 4 Recessed Load-Reactive Ceiling Exhaust Turbines mounted in the 13.6m vaulted ceiling
+  const turbineBladeGeo = trackGeo(new THREE.BoxGeometry(0.34, 0.06, 1.05));
+  const turbinePositions: Array<[number, number]> = [
+    [-6.2, HALLWAY_END_Z - 5.6],
+    [6.2, HALLWAY_END_Z - 5.6],
+    [-6.2, HALLWAY_END_Z - 16.0],
+    [6.2, HALLWAY_END_Z - 16.0],
+  ];
+  turbinePositions.forEach(([fx, fz], idx) => {
+    const housing = new THREE.Group();
+    housing.position.set(fx, DB_VAULT_CEILING_Y - 0.26, fz);
+
+    const shroud = new THREE.Mesh(
+      trackGeo(new THREE.CylinderGeometry(1.42, 1.42, 0.48, 24, 1, true)),
+      darkTrimMat
+    );
+    housing.add(shroud);
+
+    const flange = new THREE.Mesh(
+      trackGeo(new THREE.TorusGeometry(1.44, 0.08, 8, 28)),
+      brushedSilverMat
+    );
+    flange.rotation.x = Math.PI / 2;
+    flange.position.y = -0.22;
+    housing.add(flange);
+
+    const ringMat = trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0x10b981,
+        emissive: 0x10b981,
+        emissiveIntensity: 1.5,
+        roughness: 0.2,
+      })
+    );
+    const halo = new THREE.Mesh(trackGeo(new THREE.TorusGeometry(1.32, 0.055, 8, 28)), ringMat);
+    halo.rotation.x = Math.PI / 2;
+    halo.position.y = -0.18;
+    halo.userData.noMerge = true;
+    housing.add(halo);
+
+    const rotor = new THREE.Group();
+    rotor.userData.noMerge = true;
+    const hub = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.28, 0.28, 0.24, 14)), brushedSilverMat);
+    hub.userData.noMerge = true;
+    rotor.add(hub);
+    for (let b = 0; b < 7; b++) {
+      const a = (b / 7) * Math.PI * 2;
+      const bp = new THREE.Group();
+      bp.rotation.y = a;
+      const bl = new THREE.Mesh(turbineBladeGeo, darkTrimMat);
+      bl.position.set(0, 0, 0.72);
+      bl.rotation.z = 0.42 * (idx % 2 === 0 ? 1 : -1);
+      bl.userData.noMerge = true;
+      bp.add(bl);
+      rotor.add(bp);
+    }
+    housing.add(rotor);
+    group.add(housing);
+    vaultRoofFans.push({ rotor, ringMat, dir: idx % 2 === 0 ? 1 : -1 });
+  });
+
+  // 4 Giant Suspended Overhead Roof Telemetry Screens hanging cleanly in the soaring roof space!
+  const vaultRoofScreens: Array<{
+    title: string;
+    ctx: CanvasRenderingContext2D;
+    tex: THREE.CanvasTexture;
+    mode: 'throughput' | 'queries' | 'shards' | 'optical';
+  }> = [];
+  const roofScreenSpecs: Array<{
+    id: string;
+    title: string;
+    mode: 'throughput' | 'queries' | 'shards' | 'optical';
+    x: number;
+    y: number;
+    z: number;
+    rotY: number;
+    rotX: number;
+    w: number;
+    h: number;
+  }> = [
+    {
+      id: 'db-roof-scr-north',
+      title: 'EXASCALE CLUSTER LIVE TELEMETRY',
+      mode: 'throughput',
+      x: 0,
+      y: 10.6,
+      z: DB_VAULT_END_Z + 2.2,
+      rotY: 0,
+      rotX: 0.18,
+      w: 10.6,
+      h: 3.4,
+    },
+    {
+      id: 'db-roof-scr-south',
+      title: 'OPTICAL INGRESS & HUB ROUTING',
+      mode: 'optical',
+      x: 0,
+      y: 10.7,
+      z: HALLWAY_END_Z - 1.9,
+      rotY: Math.PI,
+      rotX: 0.16,
+      w: 9.8,
+      h: 3.1,
+    },
+    {
+      id: 'db-roof-scr-west',
+      title: 'LIVE SQL / SHARD QUERY STREAM',
+      mode: 'queries',
+      x: -7.8,
+      y: 10.5,
+      z: HALLWAY_END_Z - 11.0,
+      rotY: Math.PI / 2,
+      rotX: 0.22,
+      w: 9.2,
+      h: 3.1,
+    },
+    {
+      id: 'db-roof-scr-east',
+      title: '6-SHARD EXASCALE STORAGE MATRIX',
+      mode: 'shards',
+      x: 7.8,
+      y: 10.5,
+      z: HALLWAY_END_Z - 11.0,
+      rotY: -Math.PI / 2,
+      rotX: 0.22,
+      w: 9.2,
+      h: 3.1,
+    },
+  ];
+  roofScreenSpecs.forEach((sc) => {
+    const canvas = document.createElement('canvas');
+    canvas.width = 1024;
+    canvas.height = 340;
+    const ctx = canvas.getContext('2d')!;
+    const tex = trackTex(new THREE.CanvasTexture(canvas));
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.anisotropy = maxAniso;
+    tex.generateMipmaps = false;
+    tex.minFilter = THREE.LinearFilter;
+
+    const rig = new THREE.Group();
+    rig.position.set(sc.x, sc.y, sc.z);
+    rig.rotation.y = sc.rotY;
+
+    // Articulated steel hanger struts from the 13.6m roof down to the screen frame
+    const hangH = DB_VAULT_CEILING_Y - sc.y - sc.h * 0.5;
+    for (const sx of [-sc.w * 0.34, sc.w * 0.34]) {
+      const strut = new THREE.Mesh(
+        trackGeo(new THREE.CylinderGeometry(0.06, 0.06, hangH + 0.3, 8)),
+        brushedSilverMat
+      );
+      strut.position.set(sx, sc.h * 0.5 + hangH * 0.5, -0.08);
+      rig.add(strut);
+    }
+
+    const tiltGroup = new THREE.Group();
+    tiltGroup.rotation.x = sc.rotX;
+
+    const bezel = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(sc.w + 0.26, sc.h + 0.26, 0.18)),
+      darkTrimMat
+    );
+    bezel.position.z = -0.1;
+    tiltGroup.add(bezel);
+
+    const accentTop = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(sc.w + 0.3, 0.07, 0.22)),
+      roofGlowAccentMat
+    );
+    accentTop.position.set(0, sc.h * 0.5 + 0.14, -0.06);
+    tiltGroup.add(accentTop);
+
+    const scrMesh = new THREE.Mesh(
+      trackGeo(new THREE.PlaneGeometry(sc.w, sc.h)),
+      trackMat(new THREE.MeshBasicMaterial({ map: tex, toneMapped: false }))
+    );
+    scrMesh.position.z = 0.02;
+    scrMesh.name = sc.id;
+    scrMesh.userData.screenTarget = 'db-cluster';
+    scrMesh.userData.entityId = 'db-cluster';
+    tiltGroup.add(scrMesh);
+    hitProxies.push(scrMesh);
+    screenPickables.push(scrMesh);
+
+    rig.add(tiltGroup);
+    group.add(rig);
+    vaultRoofScreens.push({ title: sc.title, ctx, tex, mode: sc.mode });
+  });
+
   // ============================================================================
-  // 5. CALM, BALANCED ENTERPRISE LIGHTING RIG (Zero Blinding Glare, Low GPU Cost!)
+  // 4b. MONUMENTAL SUSPENDED OVERHEAD VAULT MASTER FIBER DISTRIBUTION HUB
+  //     Hangs high at y = 8.4..11.4m (keeping center cold aisle floor 100% clear!):
+  //       - TOP SECTION: Connected straight UP into the 13.6m roof + receives ALL
+  //         external incoming wires from South, North, West & East wall bulkheads!
+  //       - BOTTOM SECTION: Fans out Main-Room-style dual-layer armored fiber-optic
+  //         cables directly into ALL 6 Exascale racks, 2 rear racks, CDU & DBA desks!
+  // ============================================================================
+  const HUB_X = 0;
+  const HUB_Z = HALLWAY_END_Z - 10.6;
+  const HUB_MID_Y = 9.85;
+  const HUB_TOP_Y = 11.2;
+  const HUB_BOT_Y = 8.5;
+
+  const vaultHubGroup = new THREE.Group();
+  vaultHubGroup.position.set(HUB_X, HUB_MID_Y, HUB_Z);
+  group.add(vaultHubGroup);
+
+  // 4 Heavy Steel Suspension Columns anchoring the Hub structurally to the 13.6m roof!
+  const hubSuspendH = DB_VAULT_CEILING_Y - HUB_TOP_Y;
+  for (let i = 0; i < 4; i++) {
+    const a = (i / 4) * Math.PI * 2 + Math.PI / 4;
+    const col = new THREE.Mesh(
+      trackGeo(new THREE.CylinderGeometry(0.14, 0.16, hubSuspendH + 0.3, 10)),
+      brushedSilverMat
+    );
+    col.position.set(Math.sin(a) * 1.95, 1.35 + hubSuspendH * 0.5, Math.cos(a) * 1.95);
+    vaultHubGroup.add(col);
+  }
+
+  // Ceiling Roof Ingress Bulkhead Manifold Plate directly above the Hub (y = 13.3m)
+  const roofBulkheadPlate = new THREE.Mesh(
+    trackGeo(new THREE.CylinderGeometry(2.85, 2.65, 0.52, 8)),
+    darkTrimMat
+  );
+  roofBulkheadPlate.position.set(HUB_X, DB_VAULT_CEILING_Y - 0.26, HUB_Z);
+  group.add(roofBulkheadPlate);
+
+  // TOP Octagonal Collector Manifold (receives all roof & external outside wires!)
+  const hubTopCap = new THREE.Mesh(
+    trackGeo(new THREE.CylinderGeometry(2.55, 2.35, 0.72, 8)),
+    darkTrimMat
+  );
+  hubTopCap.position.y = 1.2;
+  vaultHubGroup.add(hubTopCap);
+
+  const hubTopCollar = new THREE.Mesh(
+    trackGeo(new THREE.TorusGeometry(2.48, 0.14, 10, 32)),
+    brushedSilverMat
+  );
+  hubTopCollar.rotation.x = Math.PI / 2;
+  hubTopCollar.position.y = 1.46;
+  vaultHubGroup.add(hubTopCollar);
+
+  // CENTER Windowed Optical Core Chamber + Spinning Rotor inside the Hub
+  const hubGlassDrum = new THREE.Mesh(
+    trackGeo(new THREE.CylinderGeometry(1.78, 1.78, 1.68, 24, 1, true)),
+    temperedGlassMat
+  );
+  hubGlassDrum.renderOrder = 3;
+  hubGlassDrum.userData.noMerge = true;
+  vaultHubGroup.add(hubGlassDrum);
+
+  const vaultHubRotor = new THREE.Group();
+  vaultHubRotor.userData.noMerge = true;
+  const hubCoreSpindle = new THREE.Mesh(
+    trackGeo(new THREE.CylinderGeometry(0.42, 0.42, 1.56, 16)),
+    brushedSilverMat
+  );
+  hubCoreSpindle.userData.noMerge = true;
+  vaultHubRotor.add(hubCoreSpindle);
+  const hubCoreRingMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: 0x22d3ee,
+      emissive: 0x0ea5e9,
+      emissiveIntensity: 1.85,
+      roughness: 0.15,
+    })
+  );
+  for (const ry of [-0.45, 0, 0.45]) {
+    const rMesh = new THREE.Mesh(
+      trackGeo(new THREE.TorusGeometry(1.18, 0.065, 8, 28)),
+      hubCoreRingMat
+    );
+    rMesh.rotation.x = Math.PI / 2;
+    rMesh.position.y = ry;
+    rMesh.userData.noMerge = true;
+    vaultHubRotor.add(rMesh);
+  }
+  vaultHubGroup.add(vaultHubRotor);
+
+  // 8 Vertical Steel Guard Ribs framing the optical switching drum
+  for (let i = 0; i < 8; i++) {
+    const a = (i / 8) * Math.PI * 2;
+    const rib = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.14, 1.85, 0.18)), darkTrimMat);
+    rib.position.set(Math.sin(a) * 1.92, 0, Math.cos(a) * 1.92);
+    rib.rotation.y = a;
+    vaultHubGroup.add(rib);
+  }
+
+  // BOTTOM Octagonal Fanout Distribution Manifold (sends armored cables down into EVERY rack & server!)
+  const hubBotCap = new THREE.Mesh(
+    trackGeo(new THREE.CylinderGeometry(2.35, 2.68, 0.78, 8)),
+    darkTrimMat
+  );
+  hubBotCap.position.y = -1.2;
+  vaultHubGroup.add(hubBotCap);
+
+  const hubBotCollar = new THREE.Mesh(
+    trackGeo(new THREE.TorusGeometry(2.58, 0.16, 10, 32)),
+    brushedSilverMat
+  );
+  hubBotCollar.rotation.x = Math.PI / 2;
+  hubBotCollar.position.y = -1.46;
+  vaultHubGroup.add(hubBotCollar);
+
+  // 4 External Perimeter Wall Ingress Bulkhead Junction Boxes (where ALL outside wires enter cleanly!)
+  const extBulkheads = [
+    { x: 0, y: 11.4, z: HALLWAY_END_Z - 0.15, w: 5.2, h: 1.1, d: 0.55 }, // South Hallway/Main Room external entry
+    { x: 0, y: 11.4, z: DB_VAULT_END_Z + 0.22, w: 5.2, h: 1.1, d: 0.55 }, // North external backbone entry
+    { x: -DB_VAULT_HALF_W + 0.22, y: 11.4, z: HUB_Z, w: 0.55, h: 1.1, d: 5.2 }, // West external trunk entry
+    { x: DB_VAULT_HALF_W - 0.22, y: 11.4, z: HUB_Z, w: 0.55, h: 1.1, d: 5.2 }, // East external trunk entry
+  ];
+  extBulkheads.forEach((bh) => {
+    const box = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(bh.w, bh.h, bh.d)), darkTrimMat);
+    box.position.set(bh.x, bh.y, bh.z);
+    group.add(box);
+    const trim = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(bh.w + 0.08, 0.1, bh.d + 0.08)),
+      roofGlowAccentMat
+    );
+    trim.position.set(bh.x, bh.y - bh.h * 0.5, bh.z);
+    group.add(trim);
+  });
+
+  // East DBA Workstation Conduit Riser Column (so cables into the DBA bay terminate cleanly into hardware!)
+  const dbaConduitCol = new THREE.Mesh(
+    trackGeo(new THREE.BoxGeometry(0.44, 6.2, 1.35)),
+    darkTrimMat
+  );
+  dbaConduitCol.position.set(DB_VAULT_HALF_W - 0.35, 3.1, DBA_DESK_Z);
+  group.add(dbaConduitCol);
+  const dbaConduitCap = new THREE.Mesh(
+    trackGeo(new THREE.BoxGeometry(0.56, 0.22, 1.48)),
+    brushedSilverMat
+  );
+  dbaConduitCap.position.set(DB_VAULT_HALF_W - 0.35, 6.22, DBA_DESK_Z);
+  group.add(dbaConduitCap);
+
+  // ============================================================================
+  // 5. CALM, BALANCED ENTERPRISE LIGHTING RIG (Scaled for the soaring 13.6m vault!)
   // ============================================================================
   const hallPointLight = new THREE.PointLight(0xe6effa, 4.6, 18, 1.85);
   hallPointLight.position.set(0, 5.8, hallMidZ);
@@ -1585,8 +2121,8 @@ export function buildDatabaseVault(
     [0, HALLWAY_END_Z - 7.8],
     [0, HALLWAY_END_Z - 18.8],
   ]) {
-    const pt = new THREE.PointLight(0xe4edf8, 5.8, 22, 1.85);
-    pt.position.set(vx, DB_VAULT_CEILING_Y - 1.0, vz);
+    const pt = new THREE.PointLight(0xe4edf8, 9.5, 30, 1.65);
+    pt.position.set(vx, DB_VAULT_CEILING_Y - 1.8, vz);
     group.add(pt);
     vaultPointLights.push(pt);
   }
@@ -1667,11 +2203,21 @@ export function buildDatabaseVault(
   group.add(eastWallGroup);
 
   // ============================================================================
-  // 7. WEST BAY LIQUID-COOLING CDU MANIFOLD + EAST BAY 2 EXECUTIVE DBA WORKSTATIONS
+  // 7. WEST BAY LIQUID-COOLING CDU MANIFOLD + CLEANROOM INFRASTRUCTURE +
+  //    EAST BAY 2 EXECUTIVE DBA WORKSTATIONS
   // ============================================================================
   const cduGroup = new THREE.Group();
   cduGroup.position.set(CDU_WORLD_X, 0, CDU_WORLD_Z);
   cduGroup.rotation.y = Math.PI / 2;
+
+  // Stainless containment drip-pan floor grating beneath CDU
+  const cduDripGrate = new THREE.Mesh(
+    trackGeo(new THREE.PlaneGeometry(3.4, 2.3)),
+    floorGrateMat
+  );
+  cduDripGrate.rotation.x = -Math.PI / 2;
+  cduDripGrate.position.set(0, 0.038, 0.15);
+  cduGroup.add(cduDripGrate);
 
   const cduBase = new THREE.Mesh(
     trackGeo(new THREE.BoxGeometry(3.0, 0.28, 1.8)),
@@ -1696,6 +2242,88 @@ export function buildDatabaseVault(
   cduHeader.position.y = 3.45;
   cduGroup.add(cduHeader);
 
+  // Live CDU Thermal & Hydraulic Telemetry Monitor embedded in center front bay
+  const cduScreenCanvas = document.createElement('canvas');
+  cduScreenCanvas.width = 512;
+  cduScreenCanvas.height = 256;
+  const cduScreenCtx = cduScreenCanvas.getContext('2d')!;
+  const cduScreenTex = trackTex(new THREE.CanvasTexture(cduScreenCanvas));
+  cduScreenTex.colorSpace = THREE.SRGBColorSpace;
+  cduScreenTex.anisotropy = maxAniso;
+
+  const cduMonitorBezel = new THREE.Mesh(
+    trackGeo(new THREE.BoxGeometry(1.06, 0.6, 0.08)),
+    darkTrimMat
+  );
+  cduMonitorBezel.position.set(0, 2.48, 0.78);
+  cduGroup.add(cduMonitorBezel);
+
+  const cduMonitorFace = new THREE.Mesh(
+    trackGeo(new THREE.PlaneGeometry(0.96, 0.5)),
+    trackMat(
+      new THREE.MeshStandardMaterial({
+        map: cduScreenTex,
+        emissive: 0xffffff,
+        emissiveMap: cduScreenTex,
+        emissiveIntensity: 0.9,
+        roughness: 0.18,
+      })
+    )
+  );
+  cduMonitorFace.position.set(0, 2.48, 0.83);
+  cduMonitorFace.userData.noMerge = true;
+  cduGroup.add(cduMonitorFace);
+
+  // Dual recessed spinning stainless pump impellers behind smoked sight-glass ports
+  const cduPumpRotors: THREE.Group[] = [];
+  for (const px of [-0.26, 0.26]) {
+    const pumpRing = new THREE.Mesh(
+      trackGeo(new THREE.TorusGeometry(0.19, 0.032, 10, 20)),
+      brushedSilverMat
+    );
+    pumpRing.position.set(px, 1.24, 0.78);
+    cduGroup.add(pumpRing);
+
+    const pumpWell = new THREE.Mesh(
+      trackGeo(new THREE.CylinderGeometry(0.18, 0.18, 0.05, 16)),
+      darkTrimMat
+    );
+    pumpWell.rotation.x = Math.PI / 2;
+    pumpWell.position.set(px, 1.24, 0.75);
+    cduGroup.add(pumpWell);
+
+    const impeller = new THREE.Group();
+    impeller.position.set(px, 1.24, 0.79);
+    const hub = new THREE.Mesh(
+      trackGeo(new THREE.CylinderGeometry(0.05, 0.05, 0.04, 10)),
+      brassMat
+    );
+    hub.rotation.x = Math.PI / 2;
+    hub.userData.noMerge = true;
+    impeller.add(hub);
+    for (let b = 0; b < 5; b++) {
+      const ang = (b / 5) * Math.PI * 2;
+      const vane = new THREE.Mesh(
+        trackGeo(new THREE.BoxGeometry(0.14, 0.035, 0.025)),
+        brushedSilverMat
+      );
+      vane.position.set(Math.cos(ang) * 0.08, Math.sin(ang) * 0.08, 0);
+      vane.rotation.z = ang + 0.35;
+      vane.userData.noMerge = true;
+      impeller.add(vane);
+    }
+    cduGroup.add(impeller);
+    cduPumpRotors.push(impeller);
+
+    const sightGlass = new THREE.Mesh(
+      trackGeo(new THREE.CircleGeometry(0.18, 18)),
+      temperedGlassMat
+    );
+    sightGlass.position.set(px, 1.24, 0.825);
+    sightGlass.renderOrder = 2;
+    cduGroup.add(sightGlass);
+  }
+
   // Stainless top fiber-telemetry gland collar on CDU
   for (const gx of [-0.45, 0.45]) {
     const gland = new THREE.Mesh(
@@ -1707,24 +2335,172 @@ export function buildDatabaseVault(
   }
 
   for (const [vx, pMat] of [
-    [-0.74, coldPipeMat],
-    [0.74, hotPipeMat],
+    [-0.86, coldPipeMat],
+    [0.86, hotPipeMat],
   ] as Array<[number, THREE.Material]>) {
     const vessel = new THREE.Mesh(
-      trackGeo(new THREE.CylinderGeometry(0.4, 0.4, 2.38, 18)),
+      trackGeo(new THREE.CylinderGeometry(0.36, 0.36, 2.38, 18)),
       brushedSilverMat
     );
     vessel.position.set(vx, 1.72, 0.56);
     cduGroup.add(vessel);
 
     const collar = new THREE.Mesh(
-      trackGeo(new THREE.CylinderGeometry(0.44, 0.44, 0.22, 18)),
+      trackGeo(new THREE.CylinderGeometry(0.4, 0.4, 0.22, 18)),
       pMat
     );
     collar.position.set(vx, 2.6, 0.56);
     cduGroup.add(collar);
+
+    // Yellow industrial shutoff handwheel valve + brass pressure gauge on each accumulator
+    const valveStem = new THREE.Mesh(
+      trackGeo(new THREE.CylinderGeometry(0.035, 0.035, 0.18, 8)),
+      brassMat
+    );
+    valveStem.rotation.x = Math.PI / 2;
+    valveStem.position.set(vx, 1.56, 0.96);
+    cduGroup.add(valveStem);
+
+    const valveWheel = new THREE.Mesh(
+      trackGeo(new THREE.TorusGeometry(0.14, 0.025, 8, 16)),
+      valveYellowMat
+    );
+    valveWheel.position.set(vx, 1.56, 1.05);
+    cduGroup.add(valveWheel);
+
+    const gaugeDial = new THREE.Mesh(
+      trackGeo(new THREE.CylinderGeometry(0.1, 0.1, 0.05, 14)),
+      brassMat
+    );
+    gaugeDial.rotation.x = Math.PI / 2;
+    gaugeDial.position.set(vx, 2.18, 0.94);
+    cduGroup.add(gaugeDial);
+
+    const gaugeFace = new THREE.Mesh(
+      trackGeo(new THREE.CircleGeometry(0.082, 14)),
+      mugCeramicMat
+    );
+    gaugeFace.position.set(vx, 2.18, 0.972);
+    cduGroup.add(gaugeFace);
   }
   group.add(cduGroup);
+
+  // West Wall Cleanroom Infrastructure #1: FM-200 Clean-Agent Fire Suppression Cylinder Manifold
+  const fm200Group = new THREE.Group();
+  fm200Group.position.set(-DB_VAULT_HALF_W + 0.56, 0, HALLWAY_END_Z - 7.8);
+  fm200Group.rotation.y = Math.PI / 2;
+
+  const fmPlinth = new THREE.Mesh(
+    trackGeo(new THREE.BoxGeometry(3.8, 0.18, 0.86)),
+    darkTrimMat
+  );
+  fmPlinth.position.set(0, 0.09, 0);
+  fm200Group.add(fmPlinth);
+
+  const fmHeader = new THREE.Mesh(
+    trackGeo(new THREE.CylinderGeometry(0.075, 0.075, 3.6, 12)),
+    brassMat
+  );
+  fmHeader.rotation.z = Math.PI / 2;
+  fmHeader.position.set(0, 2.72, -0.05);
+  fm200Group.add(fmHeader);
+
+  // Vertical clean-agent discharge riser rising to ceiling plenum
+  const fmRiser = new THREE.Mesh(
+    trackGeo(new THREE.CylinderGeometry(0.065, 0.065, DB_VAULT_CEILING_Y - 2.72, 10)),
+    fireRedMat
+  );
+  fmRiser.position.set(1.75, 2.72 + (DB_VAULT_CEILING_Y - 2.72) * 0.5, -0.05);
+  fm200Group.add(fmRiser);
+
+  for (let c = 0; c < 6; c++) {
+    const cx = -1.4 + c * 0.56;
+    const tank = new THREE.Mesh(
+      trackGeo(new THREE.CylinderGeometry(0.19, 0.19, 1.92, 14)),
+      fireRedMat
+    );
+    tank.position.set(cx, 1.14, 0);
+    fm200Group.add(tank);
+
+    const dome = new THREE.Mesh(
+      trackGeo(new THREE.SphereGeometry(0.19, 14, 8, 0, Math.PI * 2, 0, Math.PI * 0.5)),
+      fireRedMat
+    );
+    dome.position.set(cx, 2.1, 0);
+    fm200Group.add(dome);
+
+    const valve = new THREE.Mesh(
+      trackGeo(new THREE.CylinderGeometry(0.045, 0.06, 0.44, 10)),
+      brassMat
+    );
+    valve.position.set(cx, 2.46, 0);
+    fm200Group.add(valve);
+  }
+  for (const strapY of [0.85, 1.68]) {
+    const strap = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(3.65, 0.08, 0.06)),
+      brushedSilverMat
+    );
+    strap.position.set(0, strapY, 0.21);
+    fm200Group.add(strap);
+  }
+  group.add(fm200Group);
+
+  // West Wall Cleanroom Infrastructure #2: Tier-IV Dual Redundant Power Distribution Unit (PDU) Cabinets
+  const pduGroup = new THREE.Group();
+  pduGroup.position.set(-DB_VAULT_HALF_W + 0.72, 0, HALLWAY_END_Z - 13.4);
+  pduGroup.rotation.y = Math.PI / 2;
+
+  for (const px of [-1.05, 1.05]) {
+    const pduCab = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(1.85, 3.65, 1.15)),
+      obsidianCabinetMat
+    );
+    pduCab.position.set(px, 1.825, 0);
+    pduCab.castShadow = !isSoftwareGl;
+    pduGroup.add(pduCab);
+
+    const pduTrim = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(1.9, 0.16, 1.2)),
+      brushedSilverMat
+    );
+    pduTrim.position.set(px, 3.68, 0);
+    pduGroup.add(pduTrim);
+
+    // High-voltage breaker rotary switch + cyan telemetry bar
+    const breakerPlate = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(0.55, 0.72, 0.06)),
+      brushedSilverMat
+    );
+    breakerPlate.position.set(px - 0.42, 2.15, 0.59);
+    pduGroup.add(breakerPlate);
+
+    const rotaryKnob = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(0.08, 0.24, 0.08)),
+      fireRedMat
+    );
+    rotaryKnob.position.set(px - 0.42, 2.15, 0.64);
+    rotaryKnob.rotation.z = Math.PI / 4;
+    pduGroup.add(rotaryKnob);
+
+    const pduLed = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(1.4, 0.06, 0.04)),
+      floorGuideCyanMat
+    );
+    pduLed.position.set(px, 3.35, 0.59);
+    pduGroup.add(pduLed);
+
+    // Twin copper busway power risers climbing cleanly into ceiling plenum
+    for (const bx of [-0.32, 0.32]) {
+      const busRiser = new THREE.Mesh(
+        trackGeo(new THREE.BoxGeometry(0.14, DB_VAULT_CEILING_Y - 3.72, 0.12)),
+        copperBusMat
+      );
+      busRiser.position.set(px + bx, 3.72 + (DB_VAULT_CEILING_Y - 3.72) * 0.5, -0.15);
+      pduGroup.add(busRiser);
+    }
+  }
+  group.add(pduGroup);
 
   const dbaSeatAnchors: Array<{ x: number; z: number; facingY: number; gender: 'male' | 'female' }> = [];
   const deskPcRgbMats: THREE.MeshStandardMaterial[] = [];
@@ -1758,7 +2534,50 @@ export function buildDatabaseVault(
       deskGroup.add(leg);
     }
 
+    // Dark leather desk mat, backlit mechanical keyboard, wireless mouse & coffee mug
+    const deskPad = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(1.36, 0.015, 0.52)),
+      deskMatLeather
+    );
+    deskPad.position.set(0, 1.578, 0.24);
+    deskGroup.add(deskPad);
+
+    const kbBase = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(0.76, 0.032, 0.24)),
+      darkTrimMat
+    );
+    kbBase.position.set(-0.08, 1.598, 0.24);
+    deskGroup.add(kbBase);
+
+    const kbGlow = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(0.68, 0.012, 0.16)),
+      floorGuideCyanMat
+    );
+    kbGlow.position.set(-0.08, 1.616, 0.24);
+    deskGroup.add(kbGlow);
+
+    const mouse = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(0.11, 0.03, 0.16)),
+      brushedSilverMat
+    );
+    mouse.position.set(0.46, 1.596, 0.26);
+    deskGroup.add(mouse);
+
+    const mug = new THREE.Mesh(
+      trackGeo(new THREE.CylinderGeometry(0.055, 0.05, 0.13, 12)),
+      mugCeramicMat
+    );
+    mug.position.set(idx === 0 ? 0.86 : -0.86, 1.635, 0.34);
+    deskGroup.add(mug);
+
     for (let m = -1; m <= 1; m++) {
+      const monStand = new THREE.Mesh(
+        trackGeo(new THREE.BoxGeometry(0.08, 0.38, 0.06)),
+        brushedSilverMat
+      );
+      monStand.position.set(m * 0.84, 1.74, -0.37 + Math.abs(m) * 0.08);
+      deskGroup.add(monStand);
+
       const mon = new THREE.Mesh(
         trackGeo(new THREE.BoxGeometry(0.82, 0.52, 0.045)),
         darkTrimMat
@@ -1800,8 +2619,9 @@ export function buildDatabaseVault(
     pcStrip.position.set(idx === 0 ? -1.16 : 1.16, 2.02, 0.45);
     deskGroup.add(pcStrip);
 
+    // Ergonomic executive task chair with 5-star base & armrests positioned properly in front of desk
     const chair = new THREE.Group();
-    chair.position.set(0, 0, 1.32);
+    chair.position.set(0, 0, 1.24);
     const seat = new THREE.Mesh(
       trackGeo(new THREE.BoxGeometry(0.92, 0.14, 0.9)),
       darkTrimMat
@@ -1809,11 +2629,29 @@ export function buildDatabaseVault(
     seat.position.y = 0.98;
     chair.add(seat);
     const stem = new THREE.Mesh(
-      trackGeo(new THREE.CylinderGeometry(0.07, 0.11, 0.9, 10)),
+      trackGeo(new THREE.CylinderGeometry(0.07, 0.11, 0.86, 10)),
       brushedSilverMat
     );
-    stem.position.y = 0.48;
+    stem.position.y = 0.5;
     chair.add(stem);
+    for (let legIdx = 0; legIdx < 5; legIdx++) {
+      const ang = (legIdx / 5) * Math.PI * 2;
+      const spoke = new THREE.Mesh(
+        trackGeo(new THREE.BoxGeometry(0.08, 0.06, 0.5)),
+        brushedSilverMat
+      );
+      spoke.position.set(Math.sin(ang) * 0.25, 0.1, Math.cos(ang) * 0.25);
+      spoke.rotation.y = ang;
+      chair.add(spoke);
+    }
+    for (const ax of [-0.48, 0.48]) {
+      const arm = new THREE.Mesh(
+        trackGeo(new THREE.BoxGeometry(0.08, 0.06, 0.52)),
+        darkTrimMat
+      );
+      arm.position.set(ax, 1.32, 0.05);
+      chair.add(arm);
+    }
     const back = new THREE.Mesh(
       trackGeo(new THREE.BoxGeometry(0.86, 1.24, 0.12)),
       darkTrimMat
@@ -1823,7 +2661,7 @@ export function buildDatabaseVault(
     deskGroup.add(chair);
 
     dbaSeatAnchors.push({
-      x: DBA_DESK_X - 1.32,
+      x: DBA_DESK_X - 1.24,
       z: DBA_DESK_Z + dz,
       facingY: Math.PI / 2,
       gender: idx === 0 ? 'female' : 'male',
@@ -1839,17 +2677,17 @@ export function buildDatabaseVault(
   //    patch bars, chrome swing handles, and bolted roof cable glands!
   // ============================================================================
   const singleBayW = RACK_BANK_WIDTH_Z * 0.5 - 0.03; // ~2.52m wide per 42U cabinet
-  const curvedArchGeo = trackGeo(createCurvedDoorArchGeometry(singleBayW - 0.34, 0.24, 0.05));
+  const curvedArchGeo = trackGeo(createCurvedDoorArchGeometry(singleBayW - 0.34, 0.24, 0.04));
   const handleBarGeo = trackGeo(new THREE.BoxGeometry(0.065, 0.42, 0.075));
   const patchBarGeo = trackGeo(new THREE.BoxGeometry(singleBayW - 0.42, 0.22, 0.14));
   const dRingGeo = trackGeo(new THREE.TorusGeometry(0.065, 0.016, 6, 12));
-  const doorRailVertGeo = trackGeo(new THREE.BoxGeometry(0.16, RACK_HEIGHT_Y - 0.34, 0.09));
-  const doorRailHorizGeo = trackGeo(new THREE.BoxGeometry(singleBayW - 0.08, 0.18, 0.09));
+  const doorRailVertGeo = trackGeo(new THREE.BoxGeometry(0.16, RACK_HEIGHT_Y - 0.34, 0.08));
+  const doorRailHorizGeo = trackGeo(new THREE.BoxGeometry(singleBayW - 0.08, 0.18, 0.095));
   const glassPaneGeo = trackGeo(new THREE.PlaneGeometry(singleBayW - 0.36, RACK_HEIGHT_Y - 0.68));
   const bladeFaceGeo = trackGeo(new THREE.PlaneGeometry(singleBayW - 0.32, RACK_HEIGHT_Y - 0.62));
-  const cabBodyGeo = trackGeo(new THREE.BoxGeometry(singleBayW - 0.02, RACK_HEIGHT_Y - 0.22, RACK_DEPTH_X - 0.22));
+  const cabBodyGeo = trackGeo(new THREE.BoxGeometry(singleBayW - 0.02, RACK_HEIGHT_Y - 0.24, RACK_DEPTH_X - 0.26));
   const cabPlinthGeo = trackGeo(new THREE.BoxGeometry(singleBayW, 0.22, RACK_DEPTH_X));
-  const cabTopCapGeo = trackGeo(new THREE.BoxGeometry(singleBayW, 0.24, RACK_DEPTH_X));
+  const cabTopCapGeo = trackGeo(new THREE.BoxGeometry(singleBayW, 0.22, RACK_DEPTH_X));
 
   const buildSingle42uCabinet = (
     rackGlowMat: THREE.MeshStandardMaterial,
@@ -1863,17 +2701,17 @@ export function buildDatabaseVault(
     cab.add(plinth);
 
     const body = new THREE.Mesh(cabBodyGeo, obsidianCabinetMat);
-    body.position.set(0, 0.22 + (RACK_HEIGHT_Y - 0.22) * 0.5, -0.14);
+    body.position.set(0, 0.22 + (RACK_HEIGHT_Y - 0.24) * 0.5, -0.16);
     body.castShadow = !isSoftwareGl;
     body.receiveShadow = true;
     cab.add(body);
 
     const topCap = new THREE.Mesh(cabTopCapGeo, obsidianCabinetMat);
-    topCap.position.set(0, RACK_HEIGHT_Y - 0.1, 0);
+    topCap.position.set(0, RACK_HEIGHT_Y - 0.11, 0);
     cab.add(topCap);
 
-    // Recessed High-DPI 42U Server Blade & Cobalt-Blue Glow Faceplate (8cm clear of body -> zero z-fighting!)
-    const faceZ = RACK_DEPTH_X * 0.5 - 0.17;
+    // Recessed High-DPI 42U Server Blade & Cobalt-Blue Glow Faceplate (cleanly clear of body -> zero Z-fighting!)
+    const faceZ = RACK_DEPTH_X * 0.5 - 0.21;
     const bladeFace = new THREE.Mesh(bladeFaceGeo, rackGlowMat);
     bladeFace.position.set(0, RACK_HEIGHT_Y * 0.5, faceZ);
     cab.add(bladeFace);
@@ -1881,17 +2719,17 @@ export function buildDatabaseVault(
     // Physical 3D Brushed-Silver Mid-Rack Horizontal Switch & Cable Management Bar (Signature Reference Detail!)
     const midPatchY = RACK_HEIGHT_Y * 0.48;
     const patchBar = new THREE.Mesh(patchBarGeo, brushedSilverMat);
-    patchBar.position.set(0, midPatchY, faceZ + 0.06);
+    patchBar.position.set(0, midPatchY, faceZ + 0.07);
     cab.add(patchBar);
 
     for (let d = -2; d <= 2; d++) {
       const ring = new THREE.Mesh(dRingGeo, brushedSilverMat);
       ring.rotation.y = Math.PI / 2;
-      ring.position.set(d * 0.42, midPatchY, faceZ + 0.14);
+      ring.position.set(d * 0.42, midPatchY, faceZ + 0.15);
       cab.add(ring);
     }
 
-    // Beveled Obsidian Door Frame enclosing Smoked Tempered Glass
+    // Beveled Obsidian Door Frame enclosing Smoked Tempered Glass (distinct Z depths -> zero corner Z-fighting!)
     const doorZ = RACK_DEPTH_X * 0.5 - 0.02;
     const halfDoorW = singleBayW * 0.5 - 0.1;
     for (const sx of [-halfDoorW, halfDoorW]) {
@@ -1908,29 +2746,30 @@ export function buildDatabaseVault(
     // Signature Curved Brushed-Silver Arch Trim at Top & Bottom of Glass Door!
     const topArch = new THREE.Mesh(curvedArchGeo, brushedSilverMat);
     topArch.rotation.z = Math.PI;
-    topArch.position.set(0, RACK_HEIGHT_Y - 0.34, doorZ + 0.015);
+    topArch.position.set(0, RACK_HEIGHT_Y - 0.34, doorZ + 0.05);
     cab.add(topArch);
 
     const botArch = new THREE.Mesh(curvedArchGeo, brushedSilverMat);
-    botArch.position.set(0, 0.34, doorZ + 0.015);
+    botArch.position.set(0, 0.34, doorZ + 0.05);
     cab.add(botArch);
 
     // Smoked Reflective Tempered Glass Front Door Pane
     const glass = new THREE.Mesh(glassPaneGeo, temperedGlassMat);
     glass.position.set(0, RACK_HEIGHT_Y * 0.5, doorZ + 0.02);
+    glass.renderOrder = 2;
     cab.add(glass);
 
     // Machined Chrome Vertical Locking Swing-Handle on door edge
     const handleX = includeHandlesOnRight ? halfDoorW : -halfDoorW;
     const handleRecess = new THREE.Mesh(
-      trackGeo(new THREE.BoxGeometry(0.11, 0.5, 0.06)),
+      trackGeo(new THREE.BoxGeometry(0.11, 0.5, 0.05)),
       darkTrimMat
     );
-    handleRecess.position.set(handleX, RACK_HEIGHT_Y * 0.5, doorZ + 0.04);
+    handleRecess.position.set(handleX, RACK_HEIGHT_Y * 0.5, doorZ + 0.06);
     cab.add(handleRecess);
 
     const handle = new THREE.Mesh(handleBarGeo, brushedSilverMat);
-    handle.position.set(handleX, RACK_HEIGHT_Y * 0.5, doorZ + 0.075);
+    handle.position.set(handleX, RACK_HEIGHT_Y * 0.5, doorZ + 0.1);
     cab.add(handle);
 
     // Rear Liquid-Cooling Quick-Disconnect Vertical Manifold Pipes (Blue Supply + Red Return)
@@ -1975,11 +2814,14 @@ export function buildDatabaseVault(
           transparent: true,
           depthWrite: false,
           opacity: 0.42,
+          polygonOffset: true,
+          polygonOffsetFactor: -2,
+          polygonOffsetUnits: -2,
         })
       )
     );
     shadow.rotation.x = -Math.PI / 2;
-    shadow.position.y = 0.012;
+    shadow.position.y = 0.034;
     bankGroup.add(shadow);
 
     // Per-shard emissive material so high-load or degraded shards subtly shift glow intensity
@@ -2019,6 +2861,80 @@ export function buildDatabaseVault(
     );
     glandSleeve.position.set(0, RACK_HEIGHT_Y + 0.2, 0);
     bankGroup.add(glandSleeve);
+
+    // 4 Combed vertical fiber patch bundles dropping from the overhead ladder tray into each 42U roof manifold
+    const dropSpanH = Math.max(0.35, VAULT_RACEWAY_Y - (RACK_HEIGHT_Y + 0.14));
+    for (const [dx, dz, cMat] of [
+      [-0.24, -0.18, cableBlueMat],
+      [-0.08, -0.18, cableCyanMat],
+      [0.08, -0.18, cableBlueMat],
+      [0.24, -0.18, cableDarkMat],
+    ] as Array<[number, number, THREE.Material]>) {
+      const dropBundle = new THREE.Mesh(
+        trackGeo(new THREE.CylinderGeometry(0.036, 0.036, dropSpanH, 8)),
+        cMat
+      );
+      dropBundle.position.set(dx, RACK_HEIGHT_Y + 0.14 + dropSpanH * 0.5, dz);
+      bankGroup.add(dropBundle);
+
+      const ferrule = new THREE.Mesh(
+        trackGeo(new THREE.CylinderGeometry(0.052, 0.058, 0.1, 8)),
+        brushedSilverMat
+      );
+      ferrule.position.set(dx, RACK_HEIGHT_Y + 0.19, dz);
+      bankGroup.add(ferrule);
+    }
+
+    // Dual Recessed Top-Mounted Load-Reactive RGB Exhaust Fans flanking the central cable gland
+    const fanRingMat = trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0x10b981,
+        emissive: 0x10b981,
+        emissiveIntensity: 1.65,
+        roughness: 0.22,
+      })
+    );
+    const fanRotors: THREE.Group[] = [];
+    for (const fx of [-1.28, 1.28]) {
+      const fanHousing = new THREE.Mesh(
+        trackGeo(new THREE.CylinderGeometry(0.56, 0.6, 0.18, 20)),
+        darkTrimMat
+      );
+      fanHousing.position.set(fx, RACK_HEIGHT_Y + 0.09, -0.05);
+      bankGroup.add(fanHousing);
+
+      const fanRing = new THREE.Mesh(
+        trackGeo(new THREE.TorusGeometry(0.52, 0.045, 10, 24)),
+        fanRingMat
+      );
+      fanRing.rotation.x = Math.PI / 2;
+      fanRing.position.set(fx, RACK_HEIGHT_Y + 0.18, -0.05);
+      fanRing.userData.noMerge = true;
+      bankGroup.add(fanRing);
+
+      const rotor = new THREE.Group();
+      rotor.position.set(fx, RACK_HEIGHT_Y + 0.14, -0.05);
+      const hub = new THREE.Mesh(
+        trackGeo(new THREE.CylinderGeometry(0.12, 0.12, 0.08, 12)),
+        brushedSilverMat
+      );
+      hub.userData.noMerge = true;
+      rotor.add(hub);
+      for (let b = 0; b < 6; b++) {
+        const ang = (b / 6) * Math.PI * 2;
+        const blade = new THREE.Mesh(
+          trackGeo(new THREE.BoxGeometry(0.38, 0.025, 0.12)),
+          obsidianCabinetMat
+        );
+        blade.position.set(Math.cos(ang) * 0.24, 0, Math.sin(ang) * 0.24);
+        blade.rotation.y = -ang;
+        blade.rotation.x = 0.28;
+        blade.userData.noMerge = true;
+        rotor.add(blade);
+      }
+      bankGroup.add(rotor);
+      fanRotors.push(rotor);
+    }
 
     // Sleek Flush Upper-Header OLED Diagnostic Strip (512x256 POT -> click opens shard monitor without blocking glass doors!)
     const oledCanvas = document.createElement('canvas');
@@ -2128,6 +3044,8 @@ export function buildDatabaseVault(
       facingSign: cfg.facingSign,
       statusBarMat,
       rackGlowMat,
+      fanRingMat,
+      fanRotors,
       screenCtx: oledCtx,
       screenTex: oledTex,
       hitProxy,
@@ -2156,6 +3074,19 @@ export function buildDatabaseVault(
       auxCab.rotation.y = row.facingSign === 1 ? Math.PI / 2 : -Math.PI / 2;
       group.add(auxCab);
     }
+    // Bolted roof gland chimney on each secondary rear rack row to receive hub armored cables cleanly!
+    const auxCollar = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(1.15, 0.24, 2.2)),
+      darkTrimMat
+    );
+    auxCollar.position.set(row.x, RACK_HEIGHT_Y + 0.12, row.z);
+    group.add(auxCollar);
+    const auxSleeve = new THREE.Mesh(
+      trackGeo(new THREE.CylinderGeometry(0.32, 0.38, 0.24, 14)),
+      brushedSilverMat
+    );
+    auxSleeve.position.set(row.x, RACK_HEIGHT_Y + 0.28, row.z);
+    group.add(auxSleeve);
   });
 
   // ============================================================================
@@ -2248,44 +3179,221 @@ export function buildDatabaseVault(
   }
 
   // ============================================================================
-  // 10. STRUCTURED INTER-ROOM FIBER TRUNKS + BIDIRECTIONAL INSTANCED OPTICAL PULSES
-  //     Every trunk sits physically inside the steel ladder trays & terminates in a gland!
+  // 10. MAIN-ROOM-GRADE DUAL-LAYER ARMORED FIBER-OPTIC CABLE NETWORK
+  //     Every wire in the Vault uses the Main Room's braided armor + 3 glowing
+  //     inner fiber cores!
+  //       (A) 24 Roof-to-Hub Top Drops (connecting the top part to the 13.6m roof)
+  //       (B) 24 External Outside-to-Hub Top Feeders (from all 4 outer bulkheads INTO the hub)
+  //       (C) 56 Hub-Bottom-to-Racks/Servers Catenary Drops (from bottom collar into EVERY rack!)
+  //       (D) 8 Inter-Room Structured Hallway-to-Vault Trunks (upgraded to armored fiber!)
   // ============================================================================
   const interRoomCurves: THREE.CatmullRomCurve3[] = [];
-  const trunkColorMats = [
-    cableBlueMat,
-    cableCyanMat,
-    cableBlueMat,
-    cableCyanMat,
-    cableBlueMat,
-    cableCyanMat,
-  ];
+  const vaultArmoredSpecs: ArmoredFiberCableSpec[] = [];
 
+  // (D) Structured Inter-Room Shard & CDU Trunks (also drives optical pulses!)
   DB_SHARD_BANKS.forEach((bank, idx) => {
     const rawPts = buildStructuredShardTrunkPoints(bank, TRUNK_LATERAL_SLOTS[idx]);
     const vecPts = rawPts.map((p) => new THREE.Vector3(p.x, p.y, p.z));
     const curve = new THREE.CatmullRomCurve3(vecPts, false, 'centripetal', 0.12);
     interRoomCurves.push(curve);
-
-    const tube = new THREE.Mesh(
-      trackGeo(new THREE.TubeGeometry(curve, 64, 0.055, 8, false)),
-      trunkColorMats[idx]
-    );
-    group.add(tube);
+    vaultArmoredSpecs.push({
+      curve,
+      radius: 0.064,
+      fiberColor: idx % 2 === 0 ? 0x38bdf8 : 0x22d3ee,
+      segments: 52,
+      twistTurns: 6.5,
+      pulseSpeed: 0.95 + (idx % 3) * 0.15,
+      dir: 1,
+      phase: idx * 0.31,
+    });
   });
 
-  // 2 Structured Central CDU Telemetry & Replication Fiber Trunks
-  for (const slotX of [-0.32, 0.32]) {
+  for (const [ci, slotX] of ([-0.32, 0.32] as const).entries()) {
     const rawPts = buildStructuredCduTrunkPoints(slotX);
     const vecPts = rawPts.map((p) => new THREE.Vector3(p.x, p.y, p.z));
     const cduCurve = new THREE.CatmullRomCurve3(vecPts, false, 'centripetal', 0.12);
     interRoomCurves.push(cduCurve);
+    vaultArmoredSpecs.push({
+      curve: cduCurve,
+      radius: 0.056,
+      fiberColor: 0x10b981,
+      segments: 46,
+      twistTurns: 6.0,
+      pulseSpeed: 0.85,
+      dir: ci === 0 ? 1 : -1,
+      phase: ci * 0.5,
+    });
+  }
 
-    const tube = new THREE.Mesh(
-      trackGeo(new THREE.TubeGeometry(cduCurve, 56, 0.048, 8, false)),
-      cableDarkMat
+  // (A) 24 TOP-TO-ROOF Armored Ingress Trunks connecting Roof Bulkhead (y = 13.35) -> Hub Top Collar (y = 11.25)
+  for (let i = 0; i < 24; i++) {
+    const a = (i / 24) * Math.PI * 2;
+    const rRoof = 2.55 + (i % 3) * 0.45;
+    const rHub = 2.25;
+    const bulge = 0.45 + (i % 4) * 0.18;
+    const p0 = new THREE.Vector3(HUB_X + Math.sin(a) * rRoof, DB_VAULT_CEILING_Y - 0.32, HUB_Z + Math.cos(a) * rRoof);
+    const p1 = new THREE.Vector3(
+      HUB_X + Math.sin(a + 0.08) * (rRoof + bulge),
+      (DB_VAULT_CEILING_Y + HUB_TOP_Y) * 0.5,
+      HUB_Z + Math.cos(a + 0.08) * (rRoof + bulge)
     );
-    group.add(tube);
+    const p2 = new THREE.Vector3(HUB_X + Math.sin(a) * rHub, HUB_TOP_Y + 0.05, HUB_Z + Math.cos(a) * rHub);
+    vaultArmoredSpecs.push({
+      curve: new THREE.CatmullRomCurve3([p0, p1, p2]),
+      radius: i % 3 === 0 ? 0.072 : 0.058,
+      fiberColor: i % 4 === 0 ? 0xa78bfa : 0x38bdf8,
+      segments: 20,
+      twistTurns: 3.5,
+      pulseSpeed: 1.15,
+      dir: 1,
+      phase: i * 0.23,
+    });
+  }
+
+  // (B) 24 EXTERNAL OUTSIDE-TO-HUB Armored Feeder Trunks from ALL 4 Outer Perimeter Bulkheads INTO Hub Top!
+  //     (6 from South Hallway entry, 6 from North external wall, 6 from West wall, 6 from East wall)
+  for (let side = 0; side < 4; side++) {
+    for (let k = 0; k < 6; k++) {
+      const spread = (k - 2.5) * 0.68;
+      let start: THREE.Vector3;
+      let endAngle: number;
+      if (side === 0) {
+        // South Hallway / Main Hall incoming
+        start = new THREE.Vector3(spread, 11.35, HALLWAY_END_Z - 0.25);
+        endAngle = spread * 0.18;
+      } else if (side === 1) {
+        // North exterior bulkhead incoming
+        start = new THREE.Vector3(spread, 11.35, DB_VAULT_END_Z + 0.35);
+        endAngle = Math.PI - spread * 0.18;
+      } else if (side === 2) {
+        // West exterior bulkhead incoming
+        start = new THREE.Vector3(-DB_VAULT_HALF_W + 0.35, 11.35, HUB_Z + spread);
+        endAngle = -Math.PI / 2 - spread * 0.16;
+      } else {
+        // East exterior bulkhead incoming
+        start = new THREE.Vector3(DB_VAULT_HALF_W - 0.35, 11.35, HUB_Z + spread);
+        endAngle = Math.PI / 2 + spread * 0.16;
+      }
+      const end = new THREE.Vector3(
+        HUB_X + Math.sin(endAngle) * 2.42,
+        HUB_TOP_Y + 0.12,
+        HUB_Z + Math.cos(endAngle) * 2.42
+      );
+      const mid = start.clone().lerp(end, 0.5);
+      mid.y -= 0.72 + (k % 3) * 0.28; // Natural heavy armored cable catenary sag!
+      vaultArmoredSpecs.push({
+        curve: new THREE.CatmullRomCurve3([start, mid, end]),
+        radius: k % 2 === 0 ? 0.072 : 0.06,
+        fiberColor: side === 0 ? 0x38bdf8 : side === 1 ? 0xa78bfa : 0x22d3ee,
+        segments: 28,
+        twistTurns: 5.0,
+        pulseSpeed: 1.05 + (k % 3) * 0.14,
+        dir: 1,
+        phase: side * 0.7 + k * 0.27,
+      });
+    }
+  }
+
+  // (C) 56 HUB-BOTTOM-TO-RACKS & SERVERS Sweeping Armored Fiber-Optic Waterfalls!
+  //     Every wire leaves the BOTTOM collar of the Hub (y = 8.45) and terminates in a real rack/server gland!
+  DB_SHARD_BANKS.forEach((bank, bIdx) => {
+    for (let w = 0; w < 6; w++) {
+      const zOff = (w - 2.5) * 0.34;
+      const xOff = (w % 2 === 0 ? -0.18 : 0.18);
+      const dst = new THREE.Vector3(bank.x + xOff, RACK_HEIGHT_Y + 0.16, bank.z + zOff);
+      const dirAngle = Math.atan2(dst.x - HUB_X, dst.z - HUB_Z) + (w - 2.5) * 0.055;
+      const src = new THREE.Vector3(
+        HUB_X + Math.sin(dirAngle) * 2.48,
+        HUB_BOT_Y - 0.06,
+        HUB_Z + Math.cos(dirAngle) * 2.48
+      );
+      const midA = src.clone().lerp(dst, 0.36);
+      midA.y = HUB_BOT_Y - 0.95 - (w % 3) * 0.24;
+      const midB = src.clone().lerp(dst, 0.78);
+      midB.y = RACK_HEIGHT_Y + 0.92 + (w % 2) * 0.24;
+
+      vaultArmoredSpecs.push({
+        curve: new THREE.CatmullRomCurve3([src, midA, midB, dst]),
+        radius: w % 3 === 0 ? 0.068 : 0.054,
+        fiberColor: bIdx % 2 === 0 ? 0x38bdf8 : 0x22d3ee,
+        segments: 26,
+        twistTurns: 4.8,
+        pulseSpeed: 1.1 + (w % 3) * 0.16,
+        dir: w % 2 === 0 ? 1 : -1,
+        phase: bIdx * 0.4 + w * 0.19,
+      });
+    }
+  });
+
+  // 12 Hub-Bottom Armored Cables -> BOTH Secondary Rear Cold-Storage Rack Rows (aux-west & aux-east)
+  SECONDARY_RACK_ROWS.forEach((row, rIdx) => {
+    for (let w = 0; w < 6; w++) {
+      const dst = new THREE.Vector3(row.x + (w % 2 === 0 ? -0.16 : 0.16), RACK_HEIGHT_Y + 0.24, row.z + (w - 2.5) * 0.24);
+      const dirAngle = Math.atan2(dst.x - HUB_X, dst.z - HUB_Z) + (w - 2.5) * 0.05;
+      const src = new THREE.Vector3(
+        HUB_X + Math.sin(dirAngle) * 2.5,
+        HUB_BOT_Y - 0.06,
+        HUB_Z + Math.cos(dirAngle) * 2.5
+      );
+      const mid = src.clone().lerp(dst, 0.52);
+      mid.y -= 0.85 + (w % 3) * 0.22;
+      vaultArmoredSpecs.push({
+        curve: new THREE.CatmullRomCurve3([src, mid, dst]),
+        radius: 0.058,
+        fiberColor: 0xa78bfa,
+        segments: 28,
+        twistTurns: 5.5,
+        pulseSpeed: 0.95,
+        dir: 1,
+        phase: rIdx * 0.8 + w * 0.22,
+      });
+    }
+  });
+
+  // 4 Hub-Bottom Armored Cables -> West Bay Liquid-Cooling CDU Manifold Top Flange
+  for (let w = 0; w < 4; w++) {
+    const dst = new THREE.Vector3(CDU_WORLD_X + (w - 1.5) * 0.35, 3.68, CDU_WORLD_Z);
+    const dirAngle = Math.atan2(dst.x - HUB_X, dst.z - HUB_Z) + (w - 1.5) * 0.06;
+    const src = new THREE.Vector3(
+      HUB_X + Math.sin(dirAngle) * 2.5,
+      HUB_BOT_Y - 0.06,
+      HUB_Z + Math.cos(dirAngle) * 2.5
+    );
+    const midA = new THREE.Vector3((src.x + dst.x) * 0.52, 7.2 - w * 0.14, (src.z + dst.z) * 0.5);
+    const midB = new THREE.Vector3(dst.x + 0.6, 5.4, dst.z);
+    vaultArmoredSpecs.push({
+      curve: new THREE.CatmullRomCurve3([src, midA, midB, dst]),
+      radius: 0.056,
+      fiberColor: 0x10b981,
+      segments: 28,
+      twistTurns: 5.0,
+      pulseSpeed: 0.9,
+      dir: 1,
+      phase: w * 0.4,
+    });
+  }
+
+  // 4 Hub-Bottom Armored Cables -> East Bay Dual DBA Workstation Conduit Column
+  for (let w = 0; w < 4; w++) {
+    const dst = new THREE.Vector3(DB_VAULT_HALF_W - 0.35, 6.22, DBA_DESK_Z + (w - 1.5) * 0.26);
+    const dirAngle = Math.atan2(dst.x - HUB_X, dst.z - HUB_Z) + (w - 1.5) * 0.06;
+    const src = new THREE.Vector3(
+      HUB_X + Math.sin(dirAngle) * 2.5,
+      HUB_BOT_Y - 0.06,
+      HUB_Z + Math.cos(dirAngle) * 2.5
+    );
+    const mid = src.clone().lerp(dst, 0.5);
+    mid.y -= 0.75 + (w % 2) * 0.25;
+    vaultArmoredSpecs.push({
+      curve: new THREE.CatmullRomCurve3([src, mid, dst]),
+      radius: 0.056,
+      fiberColor: 0xf59e0b,
+      segments: 26,
+      twistTurns: 4.5,
+      pulseSpeed: 1.0,
+      dir: 1,
+      phase: w * 0.35,
+    });
   }
 
   const PULSE_COUNT = 64;
@@ -2332,6 +3440,7 @@ export function buildDatabaseVault(
       obj instanceof THREE.InstancedMesh ||
       obj.userData.screenTarget ||
       obj.userData.entityId ||
+      obj.userData.noMerge ||
       Array.isArray(obj.material)
     ) {
       return;
@@ -2380,12 +3489,24 @@ export function buildDatabaseVault(
     const mergedMesh = new THREE.Mesh(trackGeo(merged), bucket.mat);
     mergedMesh.castShadow = bucket.castShadow;
     mergedMesh.receiveShadow = bucket.receiveShadow;
+    if (bucket.mat === temperedGlassMat || bucket.mat === chaseGlassMat) {
+      mergedMesh.renderOrder = 2;
+    } else if (bucket.mat === floorSpecularMat) {
+      mergedMesh.renderOrder = 1;
+    }
     group.add(mergedMesh);
   });
 
+  // Mount the batched Main-Room-style Dual-Layer Armored Fiber-Optic Cables AFTER static merge!
+  const vaultArmoredCables = buildArmoredFiberCableBatch(
+    vaultArmoredSpecs,
+    textures.cableBraidAlbedo,
+    0x141b26
+  );
+  group.add(vaultArmoredCables.group);
+
   // ============================================================================
-  // 11. DB VAULT CREW: 2 SEATED DBA OPERATORS + 2 WALKING TECHNICIANS (sloyd-human.ply)
-  //     + 2 SCULPTED AEROSPACE STORAGE ROBOTS (Zero Box Torsos!)
+  // 11. DB VAULT CREW: 2 SEATED DBAs + 1 PATROLLING TECHNICIAN + 1 TRACKED ROVER
   // ============================================================================
   const {
     createHumanActorSlot,
@@ -2393,31 +3514,27 @@ export function buildDatabaseVault(
     attachPlyTechnicianToSlot,
   } = createPlyTechnicianKit(trackGeo, trackMat, textures.contactShadow, isSoftwareGl);
 
+  const dummyHumanGeo = trackGeo(prepareSkinnedPlyBase(new THREE.BufferGeometry()));
+
+  // Staff BOTH DBA workstations cleanly at ergonomic seat height
   const dbaOperators = dbaSeatAnchors.map((anchor, idx) => {
     const parts = createHumanActorSlot();
     parts.root.position.set(anchor.x, 0, anchor.z);
     parts.root.rotation.y = anchor.facingY;
+    attachPlyTechnicianToSlot(parts, dummyHumanGeo, {
+      gender: anchor.gender,
+      variantIdx: idx + 1,
+      withHiVisVest: false,
+      withTools: false,
+      isSeated: true,
+      seatHeight: 1.0,
+    });
     group.add(parts.root);
     return { parts, phase: idx * 2.1, gender: anchor.gender };
   });
 
+  // 1 calm patrolling DB technician dedicated to the East rack aisle
   const dbWalkers: DbTechWalker[] = [
-    {
-      parts: createHumanActorSlot(),
-      waypoints: [
-        { x: -1.85, z: DB_SHARD_BANKS[0].z, faceX: -AISLE_RACK_CENTER_X, faceZ: DB_SHARD_BANKS[0].z, shardIdx: 0 },
-        { x: -1.85, z: DB_SHARD_BANKS[1].z, faceX: -AISLE_RACK_CENTER_X, faceZ: DB_SHARD_BANKS[1].z, shardIdx: 1 },
-        { x: -1.85, z: DB_SHARD_BANKS[2].z, faceX: -AISLE_RACK_CENTER_X, faceZ: DB_SHARD_BANKS[2].z, shardIdx: 2 },
-      ],
-      wpIndex: 1,
-      x: -1.85,
-      z: DB_SHARD_BANKS[0].z,
-      facingY: -Math.PI / 2,
-      walkCycle: 0,
-      state: 'inspecting',
-      stateTimer: 4.5,
-      phase: 0.6,
-    },
     {
       parts: createHumanActorSlot(),
       waypoints: [
@@ -2429,48 +3546,30 @@ export function buildDatabaseVault(
       x: 1.85,
       z: DB_SHARD_BANKS[5].z,
       facingY: Math.PI / 2,
-      walkCycle: 1.8,
-      state: 'walking',
-      stateTimer: 3.5,
-      phase: 2.3,
+      walkCycle: 1.2,
+      state: 'inspecting',
+      stateTimer: 5.0,
+      phase: 1.4,
     },
   ];
-  dbWalkers.forEach((w) => {
+  dbWalkers.forEach((w, idx) => {
     w.parts.root.position.set(w.x, 0, w.z);
+    attachPlyTechnicianToSlot(w.parts, dummyHumanGeo, {
+      gender: 'female',
+      variantIdx: idx + 4,
+      withHiVisVest: true,
+      withTools: true,
+      isSeated: false,
+    });
     group.add(w.parts.root);
   });
 
   let disposed = false;
-  void loadSharedSloydHumanRaw()
-    .then((rawGeo) => {
-      if (disposed) return;
-      const skinnedBase = trackGeo(prepareSkinnedPlyBase(rawGeo.clone()));
+  void loadSharedSloydHumanRaw().catch(() => {
+    // Sculpted human rigs are already populated synchronously.
+  });
 
-      dbaOperators.forEach((op, idx) => {
-        attachPlyTechnicianToSlot(op.parts, skinnedBase, {
-          gender: op.gender,
-          variantIdx: idx + 1,
-          withHiVisVest: false,
-          withTools: false,
-          isSeated: true,
-        });
-      });
-
-      dbWalkers.forEach((w, idx) => {
-        attachPlyTechnicianToSlot(w.parts, skinnedBase, {
-          gender: idx === 0 ? 'female' : 'male',
-          variantIdx: idx + 3,
-          withHiVisVest: true,
-          withTools: true,
-          isSeated: false,
-        });
-      });
-    })
-    .catch((err) => {
-      console.error('Failed to populate DB Vault crew from sloyd-human.ply:', err);
-    });
-
-  // 2 Precision Sculpted Aerospace Storage Robots (shared high-craft kit with cobalt-cyan DB trim!)
+  // 1 Precision Sculpted Aerospace Storage Robot dedicated to the West aisle (zero crossing collisions!)
   const { createRobotRig } = createSculptedRobotKit(
     trackGeo,
     trackMat,
@@ -2486,7 +3585,7 @@ export function buildDatabaseVault(
     waypoints: StorageBotActor['waypoints'],
     phase: number
   ): StorageBotActor => {
-    const rig = createRobotRig(name, 0.8);
+    const rig = createRobotRig(name, 0.82);
     rig.root.position.set(startX, 0, startZ);
     group.add(rig.root);
 
@@ -2498,7 +3597,7 @@ export function buildDatabaseVault(
       z: startZ,
       facingY: 0,
       state: 'patrol',
-      stateTimer: 3.0 + phase,
+      stateTimer: 3.5 + phase,
       phase,
     };
   };
@@ -2506,27 +3605,14 @@ export function buildDatabaseVault(
   const storageBots: StorageBotActor[] = [
     spawnDbRobot(
       'db_storage_bot_01',
-      -1.15,
+      -1.35,
       DB_SHARD_BANKS[1].z,
       [
-        { x: -1.15, z: DB_SHARD_BANKS[0].z, faceX: -AISLE_RACK_CENTER_X, faceZ: DB_SHARD_BANKS[0].z, shardIdx: 0 },
-        { x: -1.15, z: DB_SHARD_BANKS[1].z, faceX: -AISLE_RACK_CENTER_X, faceZ: DB_SHARD_BANKS[1].z, shardIdx: 1 },
-        { x: 1.15, z: DB_SHARD_BANKS[4].z, faceX: AISLE_RACK_CENTER_X, faceZ: DB_SHARD_BANKS[4].z, shardIdx: 4 },
-        { x: 1.15, z: DB_SHARD_BANKS[3].z, faceX: AISLE_RACK_CENTER_X, faceZ: DB_SHARD_BANKS[3].z, shardIdx: 3 },
+        { x: -1.35, z: DB_SHARD_BANKS[0].z, faceX: -AISLE_RACK_CENTER_X, faceZ: DB_SHARD_BANKS[0].z, shardIdx: 0 },
+        { x: -1.35, z: DB_SHARD_BANKS[1].z, faceX: -AISLE_RACK_CENTER_X, faceZ: DB_SHARD_BANKS[1].z, shardIdx: 1 },
+        { x: -1.35, z: DB_SHARD_BANKS[2].z, faceX: -AISLE_RACK_CENTER_X, faceZ: DB_SHARD_BANKS[2].z, shardIdx: 2 },
       ],
-      0.5
-    ),
-    spawnDbRobot(
-      'db_storage_bot_02',
-      1.15,
-      DB_SHARD_BANKS[5].z,
-      [
-        { x: 1.15, z: DB_SHARD_BANKS[5].z, faceX: AISLE_RACK_CENTER_X, faceZ: DB_SHARD_BANKS[5].z, shardIdx: 5 },
-        { x: -1.15, z: DB_SHARD_BANKS[2].z, faceX: -AISLE_RACK_CENTER_X, faceZ: DB_SHARD_BANKS[2].z, shardIdx: 2 },
-        { x: -1.15, z: DB_SHARD_BANKS[1].z, faceX: -AISLE_RACK_CENTER_X, faceZ: DB_SHARD_BANKS[1].z, shardIdx: 1 },
-        { x: 1.15, z: DB_SHARD_BANKS[4].z, faceX: AISLE_RACK_CENTER_X, faceZ: DB_SHARD_BANKS[4].z, shardIdx: 4 },
-      ],
-      2.4
+      0.7
     ),
   ];
 
@@ -2543,6 +3629,9 @@ export function buildDatabaseVault(
     drawVaultWallScreen(wallScreenCtx, summary, shards, queries);
     wallScreenTex.needsUpdate = true;
 
+    drawCduTelemetryScreen(cduScreenCtx, summary);
+    cduScreenTex.needsUpdate = true;
+
     const batchCount = screensInitialized ? Math.min(2, banks.length) : banks.length;
     for (let b = 0; b < batchCount; b++) {
       const idx = (oledUpdateCursor + b) % banks.length;
@@ -2553,6 +3642,90 @@ export function buildDatabaseVault(
     }
     oledUpdateCursor = (oledUpdateCursor + batchCount) % Math.max(1, banks.length);
     screensInitialized = true;
+
+    // Render all 4 Giant Suspended Roof Telemetry Screens
+    for (const rs of vaultRoofScreens) {
+      const ctx = rs.ctx;
+      const W = ctx.canvas.width;
+      const H = ctx.canvas.height;
+      ctx.fillStyle = '#070e1a';
+      ctx.fillRect(0, 0, W, H);
+      ctx.fillStyle = '#38bdf8';
+      ctx.fillRect(0, 0, W, 6);
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'top';
+      ctx.font = '700 28px "IBM Plex Mono", monospace';
+      ctx.fillStyle = '#e2e8f0';
+      ctx.fillText(rs.title, 24, 18);
+
+      if (rs.mode === 'throughput') {
+        const tiles = [
+          { lbl: 'CLUSTER QPS', val: `${Math.round(summary.qps).toLocaleString()}`, col: '#38bdf8' },
+          { lbl: 'P99 LATENCY', val: `${summary.p99LatencyMs.toFixed(1)} ms`, col: '#34d399' },
+          { lbl: 'CACHE HIT', val: `${summary.cacheHitPct.toFixed(1)}%`, col: '#22d3ee' },
+          { lbl: 'REPL LAG', val: `${summary.replicationLagMs.toFixed(1)} ms`, col: '#a78bfa' },
+        ];
+        tiles.forEach((t, idx) => {
+          const tx = 24 + idx * 246;
+          ctx.fillStyle = 'rgba(255,255,255,0.05)';
+          ctx.fillRect(tx, 74, 232, 234);
+          ctx.fillStyle = t.col;
+          ctx.fillRect(tx, 74, 232, 5);
+          ctx.font = '600 18px "IBM Plex Mono", monospace';
+          ctx.fillStyle = '#94a3b8';
+          ctx.fillText(t.lbl, tx + 16, 98);
+          ctx.font = '700 46px "IBM Plex Mono", monospace';
+          ctx.fillStyle = t.col;
+          ctx.fillText(t.val, tx + 16, 152);
+        });
+      } else if (rs.mode === 'queries') {
+        const rows = queries.slice(0, 6);
+        rows.forEach((q, idx) => {
+          const y = 72 + idx * 42;
+          ctx.fillStyle = idx % 2 === 0 ? 'rgba(56,189,248,0.08)' : 'rgba(255,255,255,0.02)';
+          ctx.fillRect(22, y - 4, W - 44, 36);
+          ctx.font = '600 20px "IBM Plex Mono", monospace';
+          ctx.fillStyle = q.op === 'SELECT' ? '#38bdf8' : q.op === 'INSERT' ? '#34d399' : '#f59e0b';
+          ctx.fillText(q.op.padEnd(7), 32, y + 2);
+          ctx.fillStyle = '#e2e8f0';
+          ctx.fillText(`${q.targetShard}  ${q.clientId ?? 'core-svc'}  ${q.rowsAffected} rows`, 148, y + 2);
+          ctx.fillStyle = '#22d3ee';
+          ctx.fillText(`${q.durationMs.toFixed(1)}ms`, W - 132, y + 2);
+        });
+      } else if (rs.mode === 'shards') {
+        shards.slice(0, 6).forEach((sh, idx) => {
+          const sx = 24 + idx * 164;
+          const up = sh.status !== 'degraded';
+          ctx.fillStyle = up ? 'rgba(52,211,153,0.12)' : 'rgba(248,113,113,0.16)';
+          ctx.fillRect(sx, 74, 152, 234);
+          ctx.fillStyle = up ? '#34d399' : '#f87171';
+          ctx.fillRect(sx, 74, 152, 5);
+          ctx.font = '700 22px "IBM Plex Mono", monospace';
+          ctx.fillStyle = '#f1f5f9';
+          ctx.fillText(sh.code.slice(-6), sx + 12, 96);
+          ctx.font = '700 38px "IBM Plex Mono", monospace';
+          ctx.fillStyle = '#38bdf8';
+          ctx.fillText(`${Math.round(sh.cpuLoad)}%`, sx + 12, 146);
+          ctx.font = '500 17px "IBM Plex Mono", monospace';
+          ctx.fillStyle = '#cbd5e1';
+          ctx.fillText(`${Math.round(sh.iops / 1000)}k IOPS`, sx + 12, 212);
+          ctx.fillText(`${sh.tempC.toFixed(0)}°C`, sx + 12, 246);
+        });
+      } else {
+        const totalIops = shards.reduce((acc, s) => acc + s.iops, 0);
+        const onlineCount = shards.filter((s) => s.status !== 'degraded').length;
+        ctx.font = '600 24px "IBM Plex Mono", monospace';
+        ctx.fillStyle = '#22d3ee';
+        ctx.fillText('ROOF INGRESS: 24x400G + 24 EXTERNAL FEEDERS -> HUB TOP', 24, 88);
+        ctx.fillStyle = '#34d399';
+        ctx.fillText('HUB BOTTOM FANOUT: 56 ARMORED FIBERS -> ALL 8 RACK BANKS + CDU', 24, 142);
+        ctx.fillStyle = '#a78bfa';
+        ctx.fillText(`TOTAL CONNECTIONS: ${summary.activeConnections}   ·   CLUSTER IOPS: ${Math.round(totalIops).toLocaleString()}`, 24, 198);
+        ctx.fillStyle = '#94a3b8';
+        ctx.fillText(`SHARDS ONLINE: ${onlineCount}/${shards.length}   ·   STORAGE: ${summary.storageUsedTb.toFixed(1)} TB`, 24, 254);
+      }
+      rs.tex.needsUpdate = true;
+    }
   };
 
   const getFocusTarget = (
@@ -2589,27 +3762,70 @@ export function buildDatabaseVault(
       vaultPointLights[i].intensity = vIntensity;
     }
 
-    // Subtle live load tint on 42U rack center status bars & cobalt-blue glow breathing
+    // Live load-reactive tint on 42U rack center status bars, top exhaust fans & rotor RPM
+    let avgShardLoad = 0;
     for (let i = 0; i < banks.length; i++) {
       const b = banks[i];
       const st = shards[i];
       const load = st ? st.cpuLoad : 42;
       const online = st ? st.status !== 'degraded' : true;
+      avgShardLoad += load;
+
       computeLoadRgbColor(load, online, _tmpColor);
       b.statusBarMat.color.lerp(_tmpColor, Math.min(1, dt * 8));
       b.statusBarMat.emissive.lerp(_tmpColor, Math.min(1, dt * 8));
       b.rackGlowMat.emissiveIntensity = online
         ? 0.92 + (load / 100) * 0.28 + Math.sin(elapsed * 2.2 + i) * 0.05
         : 0.22;
+
+      if (fanRgbOn && online) {
+        b.fanRingMat.color.lerp(_tmpColor, Math.min(1, dt * 8));
+        b.fanRingMat.emissive.lerp(_tmpColor, Math.min(1, dt * 8));
+        b.fanRingMat.emissiveIntensity = 1.35 + (load / 100) * 0.75;
+      } else {
+        b.fanRingMat.emissiveIntensity = 0.04;
+      }
+
+      const fanSpinSpeed = online ? 3.2 + (load / 100) * 9.5 : 0.4;
+      for (let f = 0; f < b.fanRotors.length; f++) {
+        b.fanRotors[f].rotation.y += dt * fanSpinSpeed * (f === 0 ? 1 : -1);
+      }
+    }
+    avgShardLoad = banks.length > 0 ? avgShardLoad / banks.length : 42;
+
+    // Spin CDU liquid-cooling pump impellers proportionally to thermal load
+    const cduSpin = 3.6 + Math.min(8.0, (summary.qps / 6000) * 4.5);
+    for (let p = 0; p < cduPumpRotors.length; p++) {
+      cduPumpRotors[p].rotation.z -= dt * cduSpin * (p === 0 ? 1 : -1);
     }
 
+    // Animate Vault Ceiling Turbines, Overhead Distribution Hub Optical Rotor & Armored Fiber Cables!
+    computeLoadRgbColor(summary.p99LatencyMs > 12 ? 90 : avgShardLoad, true, _tmpColor);
+    vaultHubRotor.rotation.y += dt * (0.65 + (avgShardLoad / 100) * 1.4);
+    hubCoreRingMat.color.lerp(_tmpColor, Math.min(1, dt * 6));
+    hubCoreRingMat.emissive.lerp(_tmpColor, Math.min(1, dt * 6));
+    vaultArmoredCables.update(elapsed, avgShardLoad / 100, roomLightLevel);
+
+    const roofFanRpm = 2.8 + (avgShardLoad / 100) * 7.2;
+    for (let i = 0; i < vaultRoofFans.length; i++) {
+      const rf = vaultRoofFans[i];
+      rf.rotor.rotation.y += dt * roofFanRpm * rf.dir;
+      if (fanRgbOn) {
+        rf.ringMat.color.lerp(_tmpColor, Math.min(1, dt * 7));
+        rf.ringMat.emissive.lerp(_tmpColor, Math.min(1, dt * 7));
+        rf.ringMat.emissiveIntensity = 1.4 + (avgShardLoad / 100) * 0.7;
+      } else {
+        rf.ringMat.emissiveIntensity = 0.04;
+      }
+    }
+
+    // DBA workstation PC RGB strictly reflects live cluster load (no rainbow cycling)
     for (let i = 0; i < deskPcRgbMats.length; i++) {
       const mat = deskPcRgbMats[i];
       if (fanRgbOn) {
-        _tmpColor.setHSL((elapsed * 0.2 + i * 0.35) % 1, 0.88, 0.56);
         mat.color.lerp(_tmpColor, Math.min(1, dt * 8));
         mat.emissive.lerp(_tmpColor, Math.min(1, dt * 8));
-        mat.emissiveIntensity = 1.7;
+        mat.emissiveIntensity = 1.6;
       } else {
         mat.emissiveIntensity = 0;
       }
@@ -2667,23 +3883,24 @@ export function buildDatabaseVault(
         const dx = wp.x - w.x;
         const dz = wp.z - w.z;
         const dist = Math.hypot(dx, dz);
-        const speed = 1.95;
-        if (dist > 0.12) {
-          const step = Math.min(dist, speed * dt);
+        const speed = 1.85;
+        if (dist > 0.14) {
+          const slow = THREE.MathUtils.clamp(dist / 1.2, 0.35, 1.0);
+          const step = Math.min(dist, speed * slow * dt);
           w.x += (dx / dist) * step;
           w.z += (dz / dist) * step;
-          w.walkCycle += step * 2.1;
-          w.facingY = dampAngle(w.facingY, Math.atan2(dx, dz), 7, dt);
+          w.walkCycle += step * 1.48;
+          w.facingY = dampAngle(w.facingY, Math.atan2(dx, dz), 6.0, dt);
           w.parts.root.position.set(w.x, 0, w.z);
           w.parts.root.rotation.y = w.facingY;
           animateWalkingHumanPose(w.parts, dt, w.walkCycle);
         } else {
           w.state = 'inspecting';
-          w.stateTimer = 5.5 + i * 1.4;
+          w.stateTimer = 6.5 + i * 1.4;
         }
       } else {
         const targetFace = Math.atan2(wp.faceX - w.x, wp.faceZ - w.z);
-        w.facingY = dampAngle(w.facingY, targetFace, 6, dt);
+        w.facingY = dampAngle(w.facingY, targetFace, 5.5, dt);
         w.parts.root.rotation.y = w.facingY;
         const sh = shards[wp.shardIdx];
         const warn = sh && (sh.status === 'busy' || sh.status === 'degraded');
@@ -2702,59 +3919,58 @@ export function buildDatabaseVault(
       }
     }
 
-    // Animate 2 Sculpted Aerospace Storage Robots (full 4-joint servo arms, hydraulic spine, spinning LiDAR)
+    // Animate Precision Sculpted Aerospace Storage Robot (fully damped joints, zero snap!)
     for (let i = 0; i < storageBots.length; i++) {
       const bot = storageBots[i];
       const rig = bot.rig;
       const wp = bot.waypoints[bot.wpIndex];
       const t = elapsed + bot.phase;
-      rig.lidar.rotation.y += dt * 4.2;
+      rig.lidar.rotation.y += dt * 3.4;
 
       if (bot.state === 'patrol') {
         const dx = wp.x - bot.x;
         const dz = wp.z - bot.z;
         const dist = Math.hypot(dx, dz);
-        const speed = 2.25;
+        const speed = 1.95;
         if (dist > 0.18) {
-          const step = Math.min(dist, speed * dt);
+          const slow = THREE.MathUtils.clamp(dist / 1.4, 0.3, 1.0);
+          const step = Math.min(dist, speed * slow * dt);
           bot.x += (dx / dist) * step;
           bot.z += (dz / dist) * step;
-          bot.facingY = dampAngle(bot.facingY, Math.atan2(dx, dz), 6.5, dt);
+          bot.facingY = dampAngle(bot.facingY, Math.atan2(dx, dz), 5.5, dt);
           rig.root.position.set(bot.x, 0, bot.z);
           rig.root.rotation.y = bot.facingY;
           for (let w = 0; w < rig.wheels.length; w++) {
-            rig.wheels[w].rotation.x += step / 0.28;
+            rig.wheels[w].rotation.x += step / 0.22;
           }
-          rig.mast.position.y = THREE.MathUtils.damp(rig.mast.position.y, 0.76, 4.5, dt);
-          rig.upperBody.rotation.y = dampAngle(rig.upperBody.rotation.y, 0, 6, dt);
-          rig.head.rotation.y = Math.sin(t * 1.4) * 0.24;
-          rig.head.rotation.x = 0;
-          rig.armL.rotation.set(-0.22, 0, 0.08);
-          rig.forearmL.rotation.set(-0.55, 0, 0);
-          rig.armR.rotation.set(-0.22, 0, -0.08);
-          rig.forearmR.rotation.set(-0.55, 0, 0);
+          rig.mast.position.y = THREE.MathUtils.damp(rig.mast.position.y, 0.94, 4.2, dt);
+          dampRot(rig.upperBody, 0.02, 0, 0, 5.0, dt);
+          dampRot(rig.head, 0, Math.sin(t * 1.1) * 0.22, 0, 5.0, dt);
+          dampRot(rig.armL, 0.52, 0, 0.08, 6.0, dt);
+          dampRot(rig.forearmL, -1.35, 0, 0, 6.0, dt);
+          dampRot(rig.armR, 0.52, 0, -0.08, 6.0, dt);
+          dampRot(rig.forearmR, -1.35, 0, 0, 6.0, dt);
           rig.eyeMat.color.setHex(0x38bdf8);
           rig.eyeMat.emissive.setHex(0x38bdf8);
-          rig.scanFanMat.opacity = THREE.MathUtils.damp(rig.scanFanMat.opacity, 0, 8, dt);
+          rig.scanFanMat.opacity = THREE.MathUtils.damp(rig.scanFanMat.opacity, 0, 7, dt);
         } else {
           bot.state = 'service';
-          bot.stateTimer = 4.8 + i * 1.3;
+          bot.stateTimer = 5.5 + i * 1.4;
         }
       } else {
         const face = Math.atan2(wp.faceX - bot.x, wp.faceZ - bot.z);
-        bot.facingY = dampAngle(bot.facingY, face, 6, dt);
+        bot.facingY = dampAngle(bot.facingY, face, 5.2, dt);
         rig.root.rotation.y = bot.facingY;
 
-        const targetMastY = 0.92 + (Math.sin(t * 0.95) * 0.5 + 0.5) * 0.65;
-        rig.mast.position.y = THREE.MathUtils.damp(rig.mast.position.y, targetMastY, 4.2, dt);
-        rig.upperBody.rotation.y = Math.sin(t * 1.1) * 0.14;
-        rig.head.rotation.y = Math.sin(t * 2.1) * 0.18;
-        rig.head.rotation.x = -0.12 + Math.sin(t * 1.2) * 0.14;
+        const targetMastY = 1.12 + (Math.sin(t * 0.85) * 0.5 + 0.5) * 0.3;
+        rig.mast.position.y = THREE.MathUtils.damp(rig.mast.position.y, targetMastY, 3.8, dt);
+        dampRot(rig.upperBody, 0, Math.sin(t * 0.95) * 0.14, 0, 4.5, dt);
+        dampRot(rig.head, -0.08 + Math.sin(t * 1.0) * 0.1, Math.sin(t * 1.6) * 0.16, 0, 5.0, dt);
 
-        rig.armL.rotation.set(-1.14 + Math.sin(t * 2.5) * 0.16, 0.14, 0.12);
-        rig.forearmL.rotation.set(-0.44 + Math.cos(t * 3.6) * 0.18, 0, 0);
-        rig.armR.rotation.set(-1.14 + Math.cos(t * 2.3) * 0.16, -0.14, -0.12);
-        rig.forearmR.rotation.set(-0.44 + Math.sin(t * 3.8) * 0.18, 0, 0);
+        dampRot(rig.armL, -1.08 + Math.sin(t * 2.0) * 0.14, 0.12, 0.1, 5.5, dt);
+        dampRot(rig.forearmL, -0.4 + Math.cos(t * 2.8) * 0.14, 0, 0, 5.5, dt);
+        dampRot(rig.armR, -1.08 + Math.cos(t * 1.9) * 0.14, -0.12, -0.1, 5.5, dt);
+        dampRot(rig.forearmR, -0.4 + Math.sin(t * 3.0) * 0.14, 0, 0, 5.5, dt);
 
         const sh = shards[wp.shardIdx];
         const colHex = sh && sh.status !== 'online' ? 0xf59e0b : 0x10b981;
@@ -2763,11 +3979,16 @@ export function buildDatabaseVault(
         rig.scanFanMat.color.setHex(colHex);
         rig.scanFanMat.opacity = THREE.MathUtils.damp(
           rig.scanFanMat.opacity,
-          0.18 + Math.sin(t * 7.2) * 0.04,
-          7,
+          0.16 + Math.sin(t * 5.2) * 0.03,
+          6.5,
           dt
         );
-        rig.scanFan.rotation.x = -Math.PI / 2 + Math.sin(t * 2.4) * 0.25;
+        rig.scanFan.rotation.x = THREE.MathUtils.damp(
+          rig.scanFan.rotation.x,
+          -Math.PI / 2 + Math.sin(t * 2.0) * 0.22,
+          6.0,
+          dt
+        );
 
         bot.stateTimer -= dt;
         if (bot.stateTimer <= 0) {
@@ -2780,6 +4001,7 @@ export function buildDatabaseVault(
 
   const dispose = () => {
     disposed = true;
+    vaultArmoredCables.dispose();
     geos.forEach((g) => g.dispose());
     mats.forEach((m) => m.dispose());
     texs.forEach((t) => t.dispose());

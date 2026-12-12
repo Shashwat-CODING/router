@@ -182,7 +182,7 @@ export function MobileJoystickOverlay({
           onPointerUp={handlePointerEnd}
           onPointerCancel={handlePointerEnd}
           className={cn(
-            'relative flex size-32 touch-none items-center justify-center rounded-full border bg-popover/58 backdrop-blur-md transition-colors duration-150',
+            'relative flex size-32 touch-none items-center justify-center rounded-full border bg-[#0c121e]/88 transition-colors duration-150',
             sprinting
               ? 'border-sky-400/75 shadow-[0_0_24px_rgba(56,189,248,0.28)]'
               : dragging
@@ -233,10 +233,10 @@ export function MobileJoystickOverlay({
             onPointerLeave={handleJumpRelease}
             aria-label="Jump"
             className={cn(
-              'flex size-13 touch-none items-center justify-center rounded-full border backdrop-blur-md transition-transform duration-100 active:scale-95',
+              'flex size-13 touch-none items-center justify-center rounded-full border transition-transform duration-100 active:scale-95',
               jumpActive
                 ? 'border-sky-300 bg-sky-400 text-slate-950 shadow-[0_0_16px_rgba(56,189,248,0.5)]'
-                : 'border-white/18 bg-popover/68 text-foreground shadow-lg hover:bg-popover/85'
+                : 'border-white/18 bg-[#0c121e]/90 text-foreground shadow-lg hover:bg-[#141d31]'
             )}
           >
             <svg viewBox="0 0 24 24" fill="currentColor" className="size-5" aria-hidden="true">
@@ -250,10 +250,10 @@ export function MobileJoystickOverlay({
             aria-label={crouching ? 'Stand up' : 'Crouch'}
             aria-pressed={crouching}
             className={cn(
-              'flex size-13 touch-none items-center justify-center rounded-full border backdrop-blur-md transition-[background-color,border-color,opacity] duration-150 active:scale-95',
+              'flex size-13 touch-none items-center justify-center rounded-full border transition-[background-color,border-color,opacity] duration-150 active:scale-95',
               crouching
                 ? 'border-sky-300 bg-sky-400 text-slate-950 shadow-[0_0_16px_rgba(56,189,248,0.5)]'
-                : 'border-white/18 bg-popover/68 text-foreground shadow-lg hover:bg-popover/85'
+                : 'border-white/18 bg-[#0c121e]/90 text-foreground shadow-lg hover:bg-[#141d31]'
             )}
           >
             <svg viewBox="0 0 24 24" fill="currentColor" className="size-5" aria-hidden="true">

@@ -6,7 +6,7 @@ import {
   ServerNodeState,
 } from '../types/router';
 import { OfficeSnapshot } from '../engine/data/MainOffice';
-import { Badge } from './ui/badge';
+import { cn } from '../lib/utils';
 import { Button } from './ui/button';
 import {
   Dialog,
@@ -16,7 +16,7 @@ import {
   DialogPopup,
   DialogTitle,
 } from './ui/dialog';
-import { CloseFill } from './ui/filled-icons';
+import { CloseFill, HardDriveFill, ServerFill } from './ui/filled-icons';
 import { ScrollArea } from './ui/scroll-area';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from './ui/table';
 import { Tabs, TabsList, TabsPanel, TabsTab } from './ui/tabs';
@@ -32,7 +32,7 @@ interface MainOfficePanelProps {
   onClose: () => void;
 }
 
-const LABEL = 'text-xs font-medium uppercase tracking-wider text-muted-foreground';
+const LABEL = 'text-[11px] font-medium uppercase tracking-wider text-muted-foreground';
 const NUM = 'font-mono tabular-nums';
 
 function formatClock(ms: number): string {
@@ -61,7 +61,7 @@ function KpiTile({
   accent?: string;
 }) {
   return (
-    <div className="min-w-0 rounded-lg border border-white/10 bg-white/[0.03] px-3 py-2.5">
+    <div className="min-w-0 rounded-lg border border-white/10 bg-[#101829] px-3 py-2.5">
       <div className={LABEL}>{label}</div>
       <div className={`mt-1 truncate text-xl font-semibold ${NUM} ${accent ?? 'text-foreground'}`}>
         {value}
@@ -71,31 +71,35 @@ function KpiTile({
   );
 }
 
-function StatusBadge({ status }: { status: LookupResult<unknown>['status'] }) {
+function LookupOutcomeText({ status }: { status: LookupResult<unknown>['status'] }) {
   if (status === 'HIT') {
     return (
-      <Badge variant="success" size="sm">
+      <span className="inline-flex items-center gap-1.5 font-mono text-xs font-semibold text-emerald-400">
+        <span className="size-1.5 rounded-full bg-emerald-400" aria-hidden="true" />
         CACHE HIT
-      </Badge>
+      </span>
     );
   }
   if (status === 'MISS_DB_HIT') {
     return (
-      <Badge variant="warning" size="sm">
-        DB FALLBACK
-      </Badge>
+      <span className="inline-flex items-center gap-1.5 font-mono text-xs font-semibold text-amber-300">
+        <span className="size-1.5 rounded-full bg-amber-400" aria-hidden="true" />
+        DB VAULT FALLBACK
+      </span>
     );
   }
   return (
-    <Badge variant="error" size="sm">
+    <span className="inline-flex items-center gap-1.5 font-mono text-xs font-semibold text-rose-400">
+      <span className="size-1.5 rounded-full bg-rose-400" aria-hidden="true" />
       NOT FOUND
-    </Badge>
+    </span>
   );
 }
 
 /**
- * The Main Office dispatch desk: one console coordinating the cache layer, the database
- * layer and the router section. Every lookup travels CACHE -> DB -> FILED or NOT FOUND.
+ * Main Office Operations Console — monitors OMEGA-CORE (the flagship orchestrator server),
+ * its direct 64-slot L1 NVMe Cache Storage Array, the Exascale DB Vault fallback trunk,
+ * and the top optical uplink to the Main Hall Swarm Router.
  */
 export function MainOfficePanel({
   open,
@@ -113,7 +117,8 @@ export function MainOfficePanel({
   const [busy, setBusy] = useState(false);
   const inputRef = useRef<HTMLInputElement | null>(null);
 
-  const { cacheStats, dbStats, cacheEntries, activity, staff, routerProfile } = snapshot;
+  const { cacheStats, dbStats, cacheEntries, activity, routerProfile } = snapshot;
+  const lastEvent = activity[0] ?? null;
 
   const runLookup = useCallback(
     async (id: string) => {
@@ -136,7 +141,6 @@ export function MainOfficePanel({
     }
   }, [open, tab]);
 
-  // Refresh the dummy device profile whenever the Router tab is opened.
   useEffect(() => {
     if (open && tab === 'router') {
       onRefreshRouterProfile();
@@ -144,24 +148,25 @@ export function MainOfficePanel({
   }, [open, tab, onRefreshRouterProfile]);
 
   const onlineNodes = useMemo(() => nodes.filter((n) => n.online).length, [nodes]);
+  const lastOutcome = result?.status ?? lastEvent?.result ?? null;
 
   return (
     <Dialog open={open} onOpenChange={(next) => !next && onClose()}>
       <DialogPopup
         data-hand-ui="true"
-        className="max-h-[92vh] w-full max-w-5xl border-white/12 bg-[#0B1220]/[0.92]"
+        className="max-h-[92vh] w-full max-w-5xl border-white/14 bg-[#0b1220]"
       >
-        <DialogHeader>
+        <DialogHeader className="border-b border-white/10">
           <div className="flex min-w-0 flex-col gap-0.5">
-            <DialogTitle className="flex items-center gap-2">
+            <DialogTitle className="flex flex-wrap items-baseline gap-2.5">
               <span>Main Office</span>
-              <Badge variant="outline" size="sm" className="font-mono">
-                DISPATCH DESK
-              </Badge>
+              <span className="font-mono text-xs font-medium text-sky-400">
+                OMEGA-CORE · L1 Cache Storage · DB Vault
+              </span>
             </DialogTitle>
             <p className="text-xs text-muted-foreground">
-              Cache layer, records vault and router section — every read goes cache → database →
-              not found.
+              Central orchestrator server connected overhead to the Swarm Router, directly to L1
+              Cache Storage, and via trunk to the Exascale Database Vault.
             </p>
           </div>
           <DialogClose
@@ -173,29 +178,134 @@ export function MainOfficePanel({
           />
         </DialogHeader>
 
-        {/* Office status strip */}
-        <div className="grid shrink-0 grid-cols-2 gap-2 border-b border-white/10 bg-white/[0.02] px-4 py-3 sm:grid-cols-4 sm:px-6">
-          <KpiTile
-            label="Staff on duty"
-            value={String(staff.length)}
-            hint={`${staff.filter((s) => s.state !== 'idle').length} active`}
-          />
+        {/* Live Optical Topology Strip */}
+        <div className="shrink-0 border-b border-white/10 bg-[#0d1628] px-4 py-3 sm:px-6">
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-4">
+            <div className="flex items-center gap-2.5 rounded-lg border border-sky-400/25 bg-[#101c33] px-3 py-2">
+              <ServerFill className="size-4 shrink-0 text-sky-400" />
+              <div className="min-w-0">
+                <div className="truncate font-mono text-xs font-semibold text-sky-300">
+                  Swarm Router (Top)
+                </div>
+                <div className={`truncate text-xs text-muted-foreground ${NUM}`}>
+                  {onlineNodes}/{summary.totalNodes} nodes · {summary.requests1m}/1m
+                </div>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2.5 rounded-lg border border-cyan-400/35 bg-[#112036] px-3 py-2">
+              <ServerFill className="size-4 shrink-0 text-cyan-300" />
+              <div className="min-w-0">
+                <div className="truncate font-mono text-xs font-semibold text-foreground">
+                  OMEGA-CORE Server
+                </div>
+                <div className="truncate text-xs text-cyan-300/90">
+                  Primary request &amp; DB host
+                </div>
+              </div>
+            </div>
+
+            <div
+              className={cn(
+                'flex items-center gap-2.5 rounded-lg border px-3 py-2 transition-colors',
+                lastOutcome === 'HIT'
+                  ? 'border-emerald-400/50 bg-emerald-500/10'
+                  : 'border-white/10 bg-[#101829]'
+              )}
+            >
+              <HardDriveFill
+                className={cn(
+                  'size-4 shrink-0',
+                  lastOutcome === 'HIT' ? 'text-emerald-400' : 'text-emerald-400/75'
+                )}
+              />
+              <div className="min-w-0">
+                <div className="truncate font-mono text-xs font-semibold text-emerald-300">
+                  L1 Cache Storage
+                </div>
+                <div className={`truncate text-xs text-muted-foreground ${NUM}`}>
+                  {cacheStats.entries}/{cacheStats.capacity} slots ·{' '}
+                  {cacheStats.hitRatePct.toFixed(1)}% hit
+                </div>
+              </div>
+            </div>
+
+            <div
+              className={cn(
+                'flex items-center gap-2.5 rounded-lg border px-3 py-2 transition-colors',
+                lastOutcome === 'MISS_DB_HIT'
+                  ? 'border-amber-400/50 bg-amber-500/10'
+                  : 'border-white/10 bg-[#101829]'
+              )}
+            >
+              <HardDriveFill
+                className={cn(
+                  'size-4 shrink-0',
+                  lastOutcome === 'MISS_DB_HIT' ? 'text-amber-300' : 'text-violet-400'
+                )}
+              />
+              <div className="min-w-0">
+                <div className="truncate font-mono text-xs font-semibold text-violet-300">
+                  Exascale DB Vault
+                </div>
+                <div className={`truncate text-xs text-muted-foreground ${NUM}`}>
+                  {dbStats.reads} reads · {dbStats.avgLatencyMs.toFixed(0)} ms avg
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
+            <span className="font-mono">
+              Path: Swarm Router → OMEGA-CORE → L1 Cache (hit) or DB Vault → Cache write-back
+            </span>
+            {lastEvent && (
+              <span className={`font-mono ${NUM}`}>
+                Last: <span className="text-foreground">{lastEvent.recordId}</span> ·{' '}
+                <span
+                  className={
+                    lastEvent.result === 'HIT'
+                      ? 'text-emerald-400'
+                      : lastEvent.result === 'MISS_DB_HIT'
+                        ? 'text-amber-300'
+                        : 'text-rose-400'
+                  }
+                >
+                  {lastEvent.result === 'HIT'
+                    ? 'CACHE HIT'
+                    : lastEvent.result === 'MISS_DB_HIT'
+                      ? 'DB FALLBACK → CACHED'
+                      : 'NOT FOUND'}
+                </span>
+              </span>
+            )}
+          </div>
+        </div>
+
+        {/* KPI summary strip */}
+        <div className="grid shrink-0 grid-cols-2 gap-2 border-b border-white/10 bg-[#0c1424] px-4 py-3 sm:grid-cols-4 sm:px-6">
           <KpiTile
             label="Cache hit rate"
             value={`${cacheStats.hitRatePct.toFixed(1)}%`}
-            hint={`${cacheStats.hits} hits / ${cacheStats.misses} misses`}
+            hint={`${cacheStats.hits} hits · ${cacheStats.misses} misses`}
+            accent="text-emerald-300"
+          />
+          <KpiTile
+            label="Cache occupancy"
+            value={`${cacheStats.entries}/${cacheStats.capacity}`}
+            hint={`${cacheStats.evictions} LRU evictions`}
             accent="text-cyan-300"
           />
           <KpiTile
-            label="DB reads"
+            label="Vault reads"
             value={String(dbStats.reads)}
-            hint={`avg ${dbStats.avgLatencyMs.toFixed(1)} ms`}
+            hint={`avg ${dbStats.avgLatencyMs.toFixed(1)} ms fallback`}
             accent="text-violet-300"
           />
           <KpiTile
             label="Not found"
             value={String(snapshot.notFoundCount)}
-            hint="missing in both layers"
+            hint="absent in cache & vault"
             accent={snapshot.notFoundCount > 0 ? 'text-rose-300' : undefined}
           />
         </div>
@@ -204,26 +314,15 @@ export function MainOfficePanel({
           <Tabs value={tab} onValueChange={(v) => setTab(String(v))}>
             <div className="px-4 pt-3 sm:px-6">
               <TabsList variant="underline" className="w-full justify-start">
-                <TabsTab value="cache">Cache</TabsTab>
-                <TabsTab value="database">Database</TabsTab>
-                <TabsTab value="router">Router</TabsTab>
+                <TabsTab value="cache">L1 Cache Storage</TabsTab>
+                <TabsTab value="database">Lookup &amp; DB Vault</TabsTab>
+                <TabsTab value="router">Swarm Uplink</TabsTab>
               </TabsList>
             </div>
 
             {/* ---------------------------------------------------------------- Cache */}
             <TabsPanel value="cache" className="px-4 py-4 sm:px-6">
-              <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-                <KpiTile
-                  label="Entries"
-                  value={`${cacheStats.entries}/${cacheStats.capacity}`}
-                  accent="text-cyan-300"
-                />
-                <KpiTile label="Hit rate" value={`${cacheStats.hitRatePct.toFixed(1)}%`} />
-                <KpiTile label="Evictions" value={String(cacheStats.evictions)} hint="LRU, at capacity" />
-                <KpiTile label="Expirations" value={String(cacheStats.expirations)} hint="TTL elapsed" />
-              </div>
-
-              <div className="mt-4 overflow-x-auto rounded-lg border border-white/10">
+              <div className="overflow-x-auto rounded-lg border border-white/10">
                 <Table className="min-w-[560px]">
                   <TableHeader>
                     <TableRow>
@@ -238,7 +337,8 @@ export function MainOfficePanel({
                     {cacheEntries.length === 0 && (
                       <TableRow>
                         <TableCell colSpan={5} className="text-center text-muted-foreground">
-                          Cache is empty — run a lookup in the Database tab.
+                          Cache storage is empty — run a lookup in Lookup &amp; DB Vault to populate
+                          it.
                         </TableCell>
                       </TableRow>
                     )}
@@ -247,7 +347,7 @@ export function MainOfficePanel({
                       return (
                         <TableRow key={entry.key}>
                           <TableCell className={`${NUM} text-cyan-300`}>{entry.key}</TableCell>
-                          <TableCell className="max-w-[220px] truncate">{entry.value.title}</TableCell>
+                          <TableCell className="max-w-[240px] truncate">{entry.value.title}</TableCell>
                           <TableCell className={`${NUM} text-right`}>{entry.hits}</TableCell>
                           <TableCell className={`${NUM} text-right text-muted-foreground`}>
                             {entry.sizeBytes} B
@@ -268,7 +368,7 @@ export function MainOfficePanel({
               <div className="flex flex-wrap items-end gap-2">
                 <div className="min-w-[200px] flex-1">
                   <label className={LABEL} htmlFor="office-lookup">
-                    Record lookup
+                    Query record via OMEGA-CORE
                   </label>
                   <input
                     id="office-lookup"
@@ -283,7 +383,7 @@ export function MainOfficePanel({
                   />
                 </div>
                 <Button size="sm" onClick={() => void runLookup(query)} disabled={busy}>
-                  {busy ? 'Looking up…' : 'Lookup'}
+                  {busy ? 'Querying…' : 'Query'}
                 </Button>
                 <Button
                   variant="secondary"
@@ -291,19 +391,19 @@ export function MainOfficePanel({
                   onClick={() => void runLookup('XYZ-0000')}
                   disabled={busy}
                 >
-                  Try missing id
+                  Test miss
                 </Button>
               </div>
 
               {result && (
                 <div
-                  className="mt-3 rounded-lg border border-white/12 bg-white/[0.04] p-3 motion-safe:animate-in motion-safe:fade-in motion-safe:slide-in-from-top-1 motion-safe:duration-150"
+                  className="mt-3 rounded-lg border border-white/12 bg-[#101829] p-3 motion-safe:animate-in motion-safe:fade-in motion-safe:slide-in-from-top-1 motion-safe:duration-150"
                   role="status"
                   aria-live="polite"
                 >
-                  <div className="flex flex-wrap items-center gap-2">
-                    <StatusBadge status={result.status} />
-                    <span className={`${NUM} text-[13px] text-foreground`}>
+                  <div className="flex flex-wrap items-center gap-3">
+                    <LookupOutcomeText status={result.status} />
+                    <span className={`${NUM} text-[13px] font-semibold text-foreground`}>
                       {result.status === 'NOT_FOUND' ? result.id : result.record.id}
                     </span>
                     <span className={`${NUM} text-xs text-muted-foreground`}>
@@ -342,8 +442,9 @@ export function MainOfficePanel({
                   )}
                   {result.status === 'MISS_DB_HIT' && (
                     <p className="mt-2 text-xs text-amber-300/90">
-                      Not on the shelf — fetched from the records vault and filed into the cache.
-                      Repeat the lookup for a cache hit.
+                      Cache miss — OMEGA-CORE fetched this record from the Exascale DB Vault over
+                      the overhead trunk and wrote it back to L1 Cache Storage. Query again for an
+                      instant cache hit.
                     </p>
                   )}
                 </div>
@@ -351,8 +452,8 @@ export function MainOfficePanel({
 
               <div className="mt-4 grid gap-4 lg:grid-cols-2">
                 <div>
-                  <div className={`${LABEL} mb-1.5`}>Records in vault ({records.length})</div>
-                  <ScrollArea className="h-56 rounded-lg border border-white/10">
+                  <div className={`${LABEL} mb-1.5`}>Exascale DB Vault records ({records.length})</div>
+                  <ScrollArea className="h-60 rounded-lg border border-white/10">
                     <div className="overflow-x-auto">
                       <Table className="min-w-[420px]">
                         <TableHeader>
@@ -379,7 +480,7 @@ export function MainOfficePanel({
                                     void runLookup(rec.id);
                                   }}
                                 >
-                                  Look up
+                                  Query
                                 </Button>
                               </TableCell>
                             </TableRow>
@@ -391,12 +492,12 @@ export function MainOfficePanel({
                 </div>
 
                 <div>
-                  <div className={`${LABEL} mb-1.5`}>Activity log</div>
-                  <ScrollArea className="h-56 rounded-lg border border-white/10 p-2">
+                  <div className={`${LABEL} mb-1.5`}>Optical bus query log</div>
+                  <ScrollArea className="h-60 rounded-lg border border-white/10 p-2">
                     <ul className="flex flex-col gap-1">
                       {activity.length === 0 && (
                         <li className="px-1 py-2 text-[12px] text-muted-foreground">
-                          No lookups yet.
+                          No queries yet.
                         </li>
                       )}
                       {activity.map((entry) => (
@@ -410,54 +511,26 @@ export function MainOfficePanel({
                           <span className={`${NUM} flex-1 truncate text-foreground`}>
                             {entry.recordId}
                           </span>
-                          <span className={`${NUM} text-xs text-muted-foreground`}>
-                            {entry.staffId}
-                          </span>
                           <span
-                            className={
+                            className={cn(
+                              'font-mono text-xs font-semibold',
                               entry.result === 'HIT'
                                 ? 'text-emerald-400'
                                 : entry.result === 'MISS_DB_HIT'
-                                  ? 'text-amber-400'
+                                  ? 'text-amber-300'
                                   : 'text-rose-400'
-                            }
+                            )}
                           >
                             {entry.result === 'HIT'
-                              ? 'HIT'
+                              ? 'L1 HIT'
                               : entry.result === 'MISS_DB_HIT'
-                                ? 'DB'
+                                ? 'DB VAULT'
                                 : 'MISS'}
                           </span>
                         </li>
                       ))}
                     </ul>
                   </ScrollArea>
-                </div>
-              </div>
-
-              <div className="mt-4">
-                <div className={`${LABEL} mb-1.5`}>Staff</div>
-                <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
-                  {staff.map((person) => (
-                    <div
-                      key={person.id}
-                      className="rounded-lg border border-white/10 bg-white/[0.03] px-3 py-2"
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="truncate text-[13px] text-foreground">{person.name}</span>
-                        <Badge
-                          variant={person.state === 'idle' ? 'secondary' : 'info'}
-                          size="sm"
-                        >
-                          {person.state}
-                        </Badge>
-                      </div>
-                      <div className="mt-0.5 text-xs text-muted-foreground">
-                        {person.role} · desk: {person.desk}
-                        {person.currentRecordId ? ` · ${person.currentRecordId}` : ''}
-                      </div>
-                    </div>
-                  ))}
                 </div>
               </div>
             </TabsPanel>
@@ -471,12 +544,16 @@ export function MainOfficePanel({
                   accent="text-sky-300"
                   hint={summary.connectionStatus}
                 />
-                <KpiTile label="Requests / 1m" value={String(summary.requests1m)} hint="live swarm feed" />
+                <KpiTile
+                  label="Requests / 1m"
+                  value={String(summary.requests1m)}
+                  hint="live swarm feed"
+                />
                 <KpiTile label="In queue" value={String(summary.totalInQueue)} />
                 <KpiTile label="Core load" value={`${summary.coreLoad}%`} />
               </div>
-              <p className="mt-2 text-xs text-muted-foreground">
-                Live data from {summary.endpointUrl}
+              <p className="mt-2 font-mono text-xs text-muted-foreground">
+                Live Swarm uplink · {summary.endpointUrl}
               </p>
 
               <div className="mt-4 overflow-x-auto rounded-lg border border-white/10">
@@ -503,7 +580,9 @@ export function MainOfficePanel({
                         <TableCell className={`${NUM} text-sky-300`}>{node.code}</TableCell>
                         <TableCell className="text-muted-foreground">{node.status}</TableCell>
                         <TableCell className={`${NUM} text-right`}>{node.inQueue}</TableCell>
-                        <TableCell className={`${NUM} text-right`}>{Math.round(node.load)}%</TableCell>
+                        <TableCell className={`${NUM} text-right`}>
+                          {Math.round(node.load)}%
+                        </TableCell>
                         <TableCell className={`${NUM} text-right`}>{node.workItems1m}</TableCell>
                       </TableRow>
                     ))}
@@ -511,12 +590,12 @@ export function MainOfficePanel({
                 </Table>
               </div>
 
-              <div className="mt-4 rounded-lg border border-white/12 bg-white/[0.03] p-3">
+              <div className="mt-4 rounded-lg border border-white/12 bg-[#101829] p-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className={`${LABEL} text-foreground`}>Router device profile</div>
-                  <Badge variant="warning" size="sm">
-                    DUMMY DATA — ENDPOINT PENDING
-                  </Badge>
+                  <div className={`${LABEL} text-foreground`}>Swarm router hardware profile</div>
+                  <span className="font-mono text-xs text-muted-foreground">
+                    Local profile · live swarm metrics above
+                  </span>
                 </div>
                 {routerProfile ? (
                   <>
@@ -614,11 +693,6 @@ export function MainOfficePanel({
                 ) : (
                   <p className="mt-2 text-[13px] text-muted-foreground">Loading device profile…</p>
                 )}
-                <p className="mt-2 text-xs text-muted-foreground">
-                  Served through the RouterInfoSource interface — replace DummyRouterInfoSource with
-                  an HTTP implementation when the endpoint is available. The swarm metrics above are
-                  already live.
-                </p>
               </div>
             </TabsPanel>
           </Tabs>

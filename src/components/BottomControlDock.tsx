@@ -165,12 +165,19 @@ export function BottomControlDock({
 
   const isRouterSelected = selectedId === 'router';
   const isDbClusterSelected = selectedId === 'db-cluster';
+  const isOfficeServerSelected = selectedId === 'office-main-server';
+  const isOfficeCacheSelected = selectedId === 'office-cache-storage';
   const selectedDbShard =
     selectedId && selectedId.startsWith('db-exa-')
       ? dbShards?.find((s) => s.id === selectedId) ?? null
       : null;
   const selectedNode =
-    selectedId && !isRouterSelected && !isDbClusterSelected && !selectedDbShard
+    selectedId &&
+    !isRouterSelected &&
+    !isDbClusterSelected &&
+    !isOfficeServerSelected &&
+    !isOfficeCacheSelected &&
+    !selectedDbShard
       ? nodes.find((n) => n.id === selectedId) ?? null
       : null;
   const handActive = handStatus === 'active' || handStatus === 'initializing';
@@ -193,7 +200,7 @@ export function BottomControlDock({
               size="xs"
               onClick={onToggleCollapse}
               aria-expanded={!collapsed}
-              className="pointer-events-auto mb-1.5 h-6 rounded-md bg-popover/82 px-2.5 text-xs text-foreground/90 shadow-lg backdrop-blur-xl hover:bg-popover"
+              className="pointer-events-auto mb-1.5 h-6 rounded-md border border-white/12 bg-[#0c121e]/95 px-2.5 text-xs text-foreground/90 shadow-lg hover:bg-[#141d31]"
             />
           }
         >
@@ -215,20 +222,25 @@ export function BottomControlDock({
         </TooltipPopup>
       </Tooltip>
 
-      {/* Main Dark Translucent Glass coss Control Board */}
+      {/* Main Dark Instrument Control Board (solid surface avoids WebGL compositor flicker) */}
       <div
         className={cn(
-          'relative w-full overflow-hidden rounded-xl border border-white/10 bg-popover/74 text-popover-foreground shadow-2xl backdrop-blur-xl transition-[transform,opacity] duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] before:pointer-events-none before:absolute before:inset-0 before:rounded-[calc(var(--radius-xl)-1px)] before:shadow-[inset_0_1px_rgba(255,255,255,0.08)]',
+          'relative w-full overflow-hidden rounded-xl border border-white/12 bg-[#0c121e]/95 text-popover-foreground shadow-2xl transition-[transform,opacity] duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] before:pointer-events-none before:absolute before:inset-0 before:rounded-[calc(var(--radius-xl)-1px)] before:shadow-[inset_0_1px_rgba(255,255,255,0.08)]',
           collapsed
             ? 'pointer-events-none h-0 translate-y-[120%] border-0 opacity-0'
             : 'pointer-events-auto translate-y-0 opacity-100'
         )}
       >
-        {/* Contextual Selected Server / DB Monolith Bar */}
-        {(selectedNode || isRouterSelected || isDbClusterSelected || selectedDbShard) && (
+        {/* Contextual Selected Server / DB / Main Office Monolith Bar */}
+        {(selectedNode ||
+          isRouterSelected ||
+          isDbClusterSelected ||
+          isOfficeServerSelected ||
+          isOfficeCacheSelected ||
+          selectedDbShard) && (
           <div className="flex items-center justify-between gap-2 border-b border-white/8 bg-white/[0.04] px-3 py-1.5">
             <div className="flex min-w-0 items-center gap-2.5 text-xs">
-              {isDbClusterSelected || selectedDbShard ? (
+              {isDbClusterSelected || selectedDbShard || isOfficeCacheSelected ? (
                 <HardDriveFill className="size-3.5 text-cyan-400" />
               ) : (
                 <ServerFill className="size-3.5 text-sky-400" />
@@ -236,11 +248,15 @@ export function BottomControlDock({
               <span className="truncate font-heading font-semibold text-foreground">
                 {isRouterSelected
                   ? 'Swarm Main Router'
-                  : isDbClusterSelected
-                    ? 'Exascale DB Vault'
-                    : selectedDbShard
-                      ? `${selectedDbShard.code} · ${selectedDbShard.name}`
-                      : `${selectedNode?.code} · ${selectedNode?.name}`}
+                  : isOfficeServerSelected
+                    ? 'OMEGA-CORE · Main Office Server'
+                    : isOfficeCacheSelected
+                      ? 'L1 NVMe Cache Storage Array'
+                      : isDbClusterSelected
+                        ? 'Exascale DB Vault'
+                        : selectedDbShard
+                          ? `${selectedDbShard.code} · ${selectedDbShard.name}`
+                          : `${selectedNode?.code} · ${selectedNode?.name}`}
               </span>
               <span className="truncate font-mono text-xs tabular-nums text-muted-foreground">
                 {isRouterSelected ? (
@@ -249,6 +265,10 @@ export function BottomControlDock({
                     <AnimatedCounter value={summary.requests1m} suffix="/1m" /> · Q:
                     <AnimatedCounter value={summary.totalInQueue} />
                   </>
+                ) : isOfficeServerSelected ? (
+                  'Swarm Uplink · L1 Cache Bus · DB Vault Trunk'
+                ) : isOfficeCacheSelected ? (
+                  '64-Slot Fast Read-Through · Direct Main Server Bus'
                 ) : isDbClusterSelected && dbSummary ? (
                   <>
                     <AnimatedCounter value={dbSummary.qps} suffix=" QPS" /> · P99{' '}
@@ -278,24 +298,31 @@ export function BottomControlDock({
               </span>
             </div>
             <div className="flex shrink-0 items-center gap-1.5">
-              <Button
-                variant="info"
-                size="xs"
-                onClick={() =>
-                  onOpenScreen(
-                    isRouterSelected
-                      ? 'router'
-                      : isDbClusterSelected
-                        ? 'db-cluster'
-                        : selectedDbShard
-                          ? selectedDbShard.id
-                          : selectedNode!.id
-                  )
-                }
-              >
-                <MaximizeFill className="size-3" />
-                <span>Full Screen</span>
-              </Button>
+              {isOfficeServerSelected || isOfficeCacheSelected ? (
+                <Button variant="info" size="xs" onClick={onOpenOffice}>
+                  <MaximizeFill className="size-3" />
+                  <span>Main Office</span>
+                </Button>
+              ) : (
+                <Button
+                  variant="info"
+                  size="xs"
+                  onClick={() =>
+                    onOpenScreen(
+                      isRouterSelected
+                        ? 'router'
+                        : isDbClusterSelected
+                          ? 'db-cluster'
+                          : selectedDbShard
+                            ? selectedDbShard.id
+                            : selectedNode!.id
+                    )
+                  }
+                >
+                  <MaximizeFill className="size-3" />
+                  <span>Full Screen</span>
+                </Button>
+              )}
               <Tooltip>
                 <TooltipTrigger
                   render={

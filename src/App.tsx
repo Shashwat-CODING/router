@@ -209,12 +209,18 @@ export default function App() {
         onLabelsUpdate: (nextLabels) => setLabels(nextLabels),
         onToggleRoomLights: (nextOn) =>
           setControls((prev) => ({ ...prev, roomLightsOn: nextOn })),
-        onOpenScreen: (targetId) => setFullscreenScreenId(targetId),
+        onOpenScreen: (targetId) => {
+          if (targetId === 'main-office') {
+            setOfficeOpen(true);
+            return;
+          }
+          setFullscreenScreenId(targetId);
+        },
         onContextLost: (lost) => setWebglError(lost),
         onPointerLockChange: (locked) => setPointerLocked(locked),
       });
       sceneRef.current = controller;
-      // Link the office data layer to the 3D premises: lookups become walking errands.
+      // Link the office data layer to the 3D Main Server & Cache optical conduits.
       controller.attachOffice(office);
     } catch {
       setWebglError(true);
@@ -661,10 +667,14 @@ export default function App() {
   const snappedTargetLabel =
     handSnappedId === 'router'
       ? 'Swarm Main Router'
-      : handSnappedId === 'switchboard'
-        ? 'Room Lights Switchboard'
-        : handSnappedId === 'db-cluster'
-          ? 'Exascale DB Vault'
+      : handSnappedId === 'office-main-server'
+        ? 'OMEGA-CORE Main Server'
+        : handSnappedId === 'office-cache-storage'
+          ? 'L1 NVMe Cache Storage'
+          : handSnappedId === 'switchboard'
+            ? 'Room Lights Switchboard'
+            : handSnappedId === 'db-cluster'
+              ? 'Exascale DB Vault'
           : handSnappedId && handSnappedId.startsWith('db-exa-')
             ? (() => {
                 const s = dbShards.find((sh) => sh.id === handSnappedId);
@@ -688,8 +698,8 @@ export default function App() {
         />
 
         {webglError && (
-          <div className="absolute inset-0 z-30 flex items-center justify-center bg-black/90 p-6 backdrop-blur-md">
-            <Card className="w-full max-w-md gap-4 border-border/90 bg-popover/85 p-5">
+          <div className="absolute inset-0 z-30 flex items-center justify-center bg-[#060912]/95 p-6">
+            <Card className="w-full max-w-md gap-4 border-border/90 bg-[#0d1424] p-5">
               <Alert variant="warning">
                 <AlertFill />
                 <div className="flex flex-col gap-1">
@@ -777,7 +787,7 @@ export default function App() {
               size="sm"
               onClick={handleOpenHelp}
               aria-label="Show PC and Mobile controls"
-              className="h-9 rounded-lg border border-white/12 bg-popover/78 px-3 text-xs font-medium text-foreground shadow-lg backdrop-blur-xl hover:bg-popover"
+              className="h-9 rounded-lg border border-white/14 bg-[#0d1424]/95 px-3 text-xs font-medium text-foreground shadow-lg hover:bg-[#141d31]"
             >
               <span className="font-mono font-semibold text-sky-400">?</span>
               <span>Controls</span>

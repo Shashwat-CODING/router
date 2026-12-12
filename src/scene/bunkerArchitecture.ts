@@ -303,8 +303,8 @@ export function buildBunkerArchitecture(
     roughness: 0.62,
     metalness: 0.48,
     polygonOffset: true,
-    polygonOffsetFactor: -1,
-    polygonOffsetUnits: -1,
+    polygonOffsetFactor: -2,
+    polygonOffsetUnits: -2,
   });
 
   // Grounded 4500K overhead linear LED fixture material (switches fully dark when room lights are off!)
@@ -328,7 +328,7 @@ export function buildBunkerArchitecture(
   // 1. REALISTIC RAISED DATA-CENTER ACCESS FLOOR + CENTRAL PLINTH + AIRFLOW GRATES
   // ============================================================================
   const floorMesh = new THREE.Mesh(
-    new THREE.CylinderGeometry(BUNKER_RADIUS + 0.6, BUNKER_RADIUS + 0.6, 0.4, 8),
+    new THREE.CylinderGeometry(BUNKER_RADIUS, BUNKER_RADIUS, 0.4, 8),
     floorMat
   );
   floorMesh.position.y = -0.2;
@@ -374,6 +374,9 @@ export function buildBunkerArchitecture(
     transparent: true,
     depthWrite: false,
     opacity: 0.52,
+    polygonOffset: true,
+    polygonOffsetFactor: -2,
+    polygonOffsetUnits: -2,
   });
 
   const rebuildNodeFloorRig = (angles: number[], ringRadius: number) => {
@@ -719,31 +722,31 @@ export function buildBunkerArchitecture(
       headerWall.receiveShadow = true;
       wallGroup.add(headerWall);
 
-      // Flush recessed steel threshold plate across the portal floor
+      // Flush recessed steel threshold plate across the portal floor (clears adjacent room slabs cleanly)
       const thresholdPlate = new THREE.Mesh(
-        new THREE.BoxGeometry(portalW + 0.4, 0.04, 1.4),
+        new THREE.BoxGeometry(portalW + 0.36, 0.04, 1.16),
         charcoalSteelMat
       );
-      thresholdPlate.position.set(0, 0.012, -apothem - 0.1);
+      thresholdPlate.position.set(0, 0.018, -apothem - 0.08);
       thresholdPlate.receiveShadow = true;
       wallGroup.add(thresholdPlate);
 
       // Heavy Industrial Door Frame Posts + Overhead Track Header + Cable Pass-Through Bulkhead
       for (const sideSign of [-1, 1]) {
         const jamb = new THREE.Mesh(
-          new THREE.BoxGeometry(0.65, portalH + 0.4, 1.45),
+          new THREE.BoxGeometry(0.65, portalH + 0.4, 1.32),
           charcoalSteelMat
         );
-        jamb.position.set(sideSign * (portalW * 0.5 + 0.3), (portalH + 0.4) * 0.5, -apothem - 0.12);
+        jamb.position.set(sideSign * (portalW * 0.5 + 0.32), (portalH + 0.4) * 0.5, -apothem - 0.14);
         jamb.castShadow = true;
         jamb.receiveShadow = true;
         wallGroup.add(jamb);
 
         const jambTrim = new THREE.Mesh(
-          new THREE.BoxGeometry(0.16, portalH, 1.52),
+          new THREE.BoxGeometry(0.16, portalH, 1.44),
           brushedAlumMat
         );
-        jambTrim.position.set(sideSign * (portalW * 0.5 + 0.02), portalH * 0.5, -apothem - 0.12);
+        jambTrim.position.set(sideSign * (portalW * 0.5 - 0.04), portalH * 0.5, -apothem - 0.14);
         wallGroup.add(jambTrim);
       }
 
@@ -890,36 +893,36 @@ export function buildBunkerArchitecture(
       // Brushed-aluminium jambs and lintel framing the opening.
       for (const sideSign of [-1, 1]) {
         const jamb = new THREE.Mesh(
-          new THREE.BoxGeometry(0.5, portalH + 0.3, 1.35),
+          new THREE.BoxGeometry(0.5, portalH + 0.3, 1.28),
           charcoalSteelMat
         );
-        jamb.position.set(sideSign * (portalW * 0.5 + 0.25), (portalH + 0.3) * 0.5, -apothem - 0.12);
+        jamb.position.set(sideSign * (portalW * 0.5 + 0.26), (portalH + 0.3) * 0.5, -apothem - 0.14);
         jamb.castShadow = true;
         jamb.receiveShadow = true;
         wallGroup.add(jamb);
 
         const jambTrim = new THREE.Mesh(
-          new THREE.BoxGeometry(0.14, portalH, 1.42),
+          new THREE.BoxGeometry(0.14, portalH, 1.38),
           brushedAlumMat
         );
-        jambTrim.position.set(sideSign * (portalW * 0.5 + 0.02), portalH * 0.5, -apothem - 0.12);
+        jambTrim.position.set(sideSign * (portalW * 0.5 - 0.04), portalH * 0.5, -apothem - 0.14);
         wallGroup.add(jambTrim);
       }
 
       const officeLintel = new THREE.Mesh(
-        new THREE.BoxGeometry(portalW + 1.2, 0.7, 1.45),
+        new THREE.BoxGeometry(portalW + 1.2, 0.7, 1.44),
         charcoalSteelMat
       );
-      officeLintel.position.set(0, portalH + 0.3, -apothem - 0.12);
+      officeLintel.position.set(0, portalH + 0.3, -apothem - 0.14);
       officeLintel.castShadow = true;
       wallGroup.add(officeLintel);
 
       // Flush steel threshold plate across the office doorway.
       const officeThreshold = new THREE.Mesh(
-        new THREE.BoxGeometry(portalW + 0.4, 0.04, 1.4),
+        new THREE.BoxGeometry(portalW + 0.36, 0.04, 1.16),
         charcoalSteelMat
       );
-      officeThreshold.position.set(0, 0.012, -apothem - 0.1);
+      officeThreshold.position.set(0, 0.018, -apothem - 0.08);
       officeThreshold.receiveShadow = true;
       wallGroup.add(officeThreshold);
 
@@ -1580,16 +1583,18 @@ export function buildBunkerArchitecture(
       dt
     );
 
-    // Ceiling HVAC turbines spin with true inertia + animated RGB spectrum halo rings (ON/OFF toggleable)
+    // Ceiling HVAC turbines spin with true inertia + strict load-reactive RGB halo rings (Emerald -> Cobalt -> Amber -> Crimson)
     const targetRpm = 2.4 + (avgLoad / 100) * 3.4 + spikeIntensity * 2.0;
-    const rgbCycleSpeed = 0.14 + (avgLoad / 100) * 0.1 + spikeIntensity * 0.14;
-    const targetEmissive = fanRgbOn ? 1.75 + spikeIntensity * 0.55 : 0.0;
+    const effectiveLoad = spikeIntensity > 0.25 ? 95 : avgLoad;
+    computeLoadRgbColor(effectiveLoad, true, _rgbColor);
+    const targetEmissive = fanRgbOn
+      ? 1.55 + (effectiveLoad / 100) * 0.55 + spikeIntensity * 0.45
+      : 0.0;
     for (let i = 0; i < turbines.length; i++) {
       const t = turbines[i];
       t.currentSpeed = THREE.MathUtils.damp(t.currentSpeed, targetRpm, 1.5, dt);
       t.rotor.rotation.y += dt * t.currentSpeed * t.dir;
       if (fanRgbOn) {
-        _rgbColor.setHSL((elapsed * rgbCycleSpeed + i * 0.25) % 1, 0.94, 0.55);
         t.rgbRingMat.color.lerp(_rgbColor, Math.min(1, dt * 8));
         t.rgbRingMat.emissive.lerp(_rgbColor, Math.min(1, dt * 8));
       } else {

@@ -1,135 +1,408 @@
 /**
- * MAIN OFFICE — the 3D premises hanging off octagon side 5.
+ * MAIN OFFICE — Grand Sovereign Executive Compute Hall (44m x 34m x 15.2m) on octagon side 5.
  *
- * This is the human floor of the bunker: clerks take every lookup here. The physical
- * layout mirrors the data path exactly:
- *   CACHE bay (glass-walled shelf of 64 binders)  ->  a HIT is found on the shelf
- *   portal -> hall -> north hallway -> DB vault    ->  a MISS is fetched from the archive
- *   a NOT_FOUND runner comes back with a red marker and files nothing
- *
- * All placement goes through `officeToWorld` from ./mainOfficeLayout, so the geometry,
- * the containment solver and the walking routes share one definition and stay in sync.
- *
- * Performance rules followed here:
- *   - shell (floor/walls/ceiling) is merged into single BufferGeometries
- *   - desks, chairs, monitors, shelf uprights and binders are InstancedMesh
- *   - the 6 video-wall screens are CanvasTextures redrawn at most at 4 Hz, and only
- *     when the snapshot actually changed
- *   - no shadow-casting lights are added (the hall's single shadow camera is untouched)
- *   - no per-frame allocations: all vector/colour scratch objects are module-level
- *   - pose animation and screen redraws are skipped when the camera is far away
+ * Architectural Hierarchy & Live Data Flow:
+ *   - Centerpiece: Sovereign Key Master Server ("OMEGA-PRIME", 8.2m dia x 10.6m tall) —
+ *     larger, taller, and more luxurious than the supporting AEGIS-00 Swarm Router in the
+ *     Main Hall. Built with obsidian anodized armor, brushed champagne-gold & titanium
+ *     machining, 4 corner buttress towers with liquid-cooling accumulators, a 3.0m windowed
+ *     quantum optical core chamber with 3 counter-rotating gimbal rings & 420 core particles,
+ *     4 recessed load-reactive intake fans, 4 embedded 360° live telemetry screens with SFP+
+ *     jumper banks, a giant 2.45m 11-blade crown exhaust turbine, and a 3.95m armored cable
+ *     collar receiving 64 loose sweeping ceiling cables & 24 loose hanging cache-bus cables.
+ *   - West Wing: Glass-walled L1 NVMe Cache Storage Vault (4 linked 42U flash cabinets,
+ *     64 illuminated hot-swap NVMe bays, 4 load-reactive exhaust fans, chilled manifold,
+ *     and 24 loose hanging catenary optical cables draped directly into OMEGA-PRIME).
+ *   - Panoramic Cinema Walls + Live Desk Monitors: Back 6-panel cinema wall, giant curved
+ *     East-Wall Live API Request Master Wall (18.4m x 6.2m), giant West-Wall Over-Cache
+ *     Routing & Heatmap Mega-Screen (16.8m x 4.5m), South Portal Mezzanine Mega-Screen
+ *     (13.8m x 3.8m), and 8 live dual-monitor workstation displays powered by a clean
+ *     live dummy API request feed (ready to swap to a real API endpoint).
  */
 
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { computeLoadRgbColor } from './bunkerArchitecture';
 import { BunkerTextureSet } from './bunkerTextures';
 import {
   TextureBuffers,
   acousticCeilingTile,
-  carpetTile,
   chooseTextureSize,
   woodGrain,
 } from './textureRecipes';
 import {
   animateSeatedHumanPose,
-  animateWalkingHumanPose,
   ArticulatedHumanParts,
   createPlyTechnicianKit,
-  loadSharedSloydHumanRaw,
 } from './serverPersonnelAndRobots';
 import {
-  ARCHIVIST_DESK,
   CACHE_AISLE_U,
   CACHE_BAY,
   CACHE_DOOR_V,
   CACHE_SHELF_COLS,
-  CACHE_SHELF_ROWS,
   CACHE_SHELF_SLOT_COUNT,
   CACHE_SHELF_SLOTS,
   CACHE_SHELF_TIER_Y,
   DESK_HALF_U,
   DESK_HALF_V,
   DESK_POSITIONS,
+  MAIN_SERVER_CORE,
   OFFICE_CEILING_Y,
   OFFICE_END_V,
   OFFICE_HALF_W,
   OFFICE_PORTAL_HALF_W,
   OFFICE_PORTAL_HEIGHT,
   OFFICE_SIDE_ANGLE,
-  officeToWorld,
-  ROUTER_OPERATOR_DESK,
-  SUPERVISOR_DESK,
   VIDEO_WALL,
   VIDEO_WALL_V,
+  buildCacheBusConduitPoints,
+  buildDbVaultConduitPoints,
+  buildSwarmUplinkConduitPoints,
+  officeToWorld,
 } from './mainOfficeLayout';
+import {
+  ArmoredFiberCableSpec,
+  buildArmoredFiberCableBatch,
+} from './armoredFiberCables';
 import { OfficeSnapshot } from '../engine/data/MainOffice';
-import { CourierTask } from '../engine/data/OfficeCourierPlanner';
-import { Vec3Tuple } from './databaseVaultLayout';
-import { RouterSummary } from '../types/router';
+import { LookupResult, OfficeRecord, RouterSummary } from '../types/router';
 
-/** Walking speeds, in scene units per second (the scene is ~2.15x human scale). */
-const CLERK_SPEED = 2.9;
-const RUNNER_SPEED = 4.7;
-
-/** How long a walker pauses at the shelf / vault terminal. */
-const DWELL_MIN = 0.6;
-const DWELL_MAX = 1.2;
-
-/** Screens redraw at most 4x per second. */
 const SCREEN_REDRAW_INTERVAL = 0.25;
+const LOD_DISTANCE = 72;
 
-/** Beyond this camera distance the office stops animating poses and redrawing screens. */
-const LOD_DISTANCE = 45;
-
-/** Accent colours, matched to the Main Office panel in the UI. */
 const COL_CACHE = 0x22d3ee;
 const COL_DB = 0xa78bfa;
 const COL_ROUTER = 0x38bdf8;
+const COL_GOLD = 0xd6b06b;
 const COL_HIT = 0x34d399;
 const COL_FALLBACK = 0xf59e0b;
 const COL_NOTFOUND = 0xf87171;
 
-// Module-level scratch objects: reused every frame so update() never allocates.
+// Module-level scratch objects (zero per-frame GC allocations)
 const _m4 = new THREE.Matrix4();
 const _quat = new THREE.Quaternion();
 const _scale = new THREE.Vector3(1, 1, 1);
 const _pos = new THREE.Vector3();
+const _tan = new THREE.Vector3();
 const _col = new THREE.Color();
+const _fanLoadCol = new THREE.Color();
+const _fanOffCol = new THREE.Color(0x1f2630);
 const _up = new THREE.Vector3(0, 1, 0);
+const _zAxis = new THREE.Vector3(0, 0, 1);
 
 export interface MainOfficeRig {
   group: THREE.Group;
   /** Clickable proxies registered with the scene controller's raycaster. */
   hitProxies: THREE.Mesh[];
-  /** Push new office data into the screens and the cache shelf. */
+  /** Clickable 3D screens that open the Main Office console. */
+  screenPickables: THREE.Mesh[];
+  /** Push fresh office & router telemetry onto the screens and NVMe cache bank. */
   setSnapshot: (snapshot: OfficeSnapshot, routerSummary: RouterSummary) => void;
-  /** Send a walker out along a route. Returns false when no walker is free. */
-  spawnTask: (task: CourierTask, route: Vec3Tuple[], onArrive?: () => void) => boolean;
-  update: (dt: number, elapsed: number, cameraPos: THREE.Vector3, paused: boolean) => void;
+  /** Trigger live optical data pulses across Cache Bus / DB Vault Trunk for a lookup. */
+  triggerLookupPulse: (recordId: string, result: LookupResult<OfficeRecord>) => void;
+  /** Camera focus helper for clicking the Sovereign Server or Cache Storage. */
+  getFocusTarget: (id: string) => { position: THREE.Vector3; target: THREE.Vector3 } | null;
+  update: (
+    dt: number,
+    elapsed: number,
+    cameraPos: THREE.Vector3,
+    paused: boolean,
+    fanRgbOn?: boolean
+  ) => void;
   setRoomLightLevel: (level: number) => void;
   setNodeRingRadius: (r: number) => void;
-  /** Fired when a walker finishes its errand (used to free the planner slot). */
-  onTaskComplete: (fn: (taskId: number) => void) => void;
   dispose: () => void;
 }
 
-type WalkerKind = 'clerk' | 'runner';
+type ConduitKind = 'swarm' | 'cache' | 'db';
 
-interface Walker {
-  kind: WalkerKind;
-  parts: ArticulatedHumanParts;
-  busy: boolean;
-  taskId: number | null;
-  /** Full path: out to the destination and back again. */
-  path: THREE.Vector3[];
-  legIdx: number;
+interface ActivePulse {
+  active: boolean;
+  kind: ConduitKind;
+  curveIdx: number;
+  t: number;
+  dir: 1 | -1;
   speed: number;
-  walkCycle: number;
-  dwell: number;
-  dwellAt: number;
-  phase: number;
-  folder: THREE.Mesh;
-  marker: THREE.Sprite | null;
+  delay: number;
+  colorHex: number;
+  scaleLen: number;
+}
+
+interface OfficeHardwareFan {
+  rotor: THREE.Group;
+  rgbRingMat: THREE.MeshStandardMaterial;
+  currentSpeed: number;
+  dir: number;
+  axis: 'y' | 'z';
+  speedScale: number;
+}
+
+/**
+ * Structured live incoming API request record (dummy generator today;
+ * designed to map 1:1 to an external real server API stream when connected).
+ */
+interface LiveApiRequestEntry {
+  seq: number;
+  reqId: string;
+  timeStr: string;
+  method: 'GET' | 'POST' | 'PUT' | 'PATCH';
+  endpoint: string;
+  status: number;
+  route: 'L1 CACHE' | 'SWARM' | 'DB->CACHE';
+  targetNode: string;
+  latencyMs: number;
+  payloadKb: number;
+  region: string;
+}
+
+const DUMMY_ENDPOINTS: ReadonlyArray<{
+  method: LiveApiRequestEntry['method'];
+  path: string;
+  cacheable: boolean;
+}> = [
+  { method: 'GET', path: '/api/v2/accounts/profile', cacheable: true },
+  { method: 'POST', path: '/api/v2/payments/authorize', cacheable: false },
+  { method: 'GET', path: '/api/v2/catalog/sku-index', cacheable: true },
+  { method: 'GET', path: '/api/v2/sessions/validate', cacheable: true },
+  { method: 'PUT', path: '/api/v2/ledger/settlement', cacheable: false },
+  { method: 'GET', path: '/api/v2/orders/live-status', cacheable: true },
+  { method: 'POST', path: '/api/v2/inference/dispatch', cacheable: false },
+  { method: 'GET', path: '/api/v2/telemetry/shard-map', cacheable: true },
+  { method: 'PATCH', path: '/api/v2/inventory/reserve', cacheable: false },
+  { method: 'GET', path: '/api/v2/routing/edge-weights', cacheable: true },
+  { method: 'POST', path: '/api/v2/webhooks/fanout', cacheable: false },
+  { method: 'GET', path: '/api/v2/metrics/realtime', cacheable: true },
+];
+
+const DUMMY_REGIONS = ['US-EAST', 'EU-WEST', 'AP-SOUTH', 'US-WEST', 'JP-EAST', 'UK-LON'] as const;
+
+function hashSlotIndex(key: string): number {
+  let h = 2166136261;
+  for (let i = 0; i < key.length; i++) {
+    h ^= key.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return Math.abs(h) % CACHE_SHELF_SLOT_COUNT;
+}
+
+/**
+ * Generates a luxury dark veined obsidian-slate tile floor texture (albedo + roughness/bump)
+ * with subtle warm architectural stone micro-variation and fine recessed tile joints.
+ */
+function createLuxuryObsidianFloorTextures(
+  maxAniso: number,
+  trackTex: <T extends THREE.Texture>(t: T) => T
+): { albedo: THREE.CanvasTexture; bump: THREE.CanvasTexture } {
+  const size = 512;
+  const albC = document.createElement('canvas');
+  albC.width = size;
+  albC.height = size;
+  const aCtx = albC.getContext('2d')!;
+
+  const bmpC = document.createElement('canvas');
+  bmpC.width = size;
+  bmpC.height = size;
+  const bCtx = bmpC.getContext('2d')!;
+
+  aCtx.fillStyle = '#111622';
+  aCtx.fillRect(0, 0, size, size);
+  bCtx.fillStyle = '#808080';
+  bCtx.fillRect(0, 0, size, size);
+
+  const tiles = 4;
+  const step = size / tiles;
+  let seed = 91421;
+  const rand = () => {
+    seed = (seed * 1664525 + 1013904223) >>> 0;
+    return seed / 4294967296;
+  };
+
+  for (let ty = 0; ty < tiles; ty++) {
+    for (let tx = 0; tx < tiles; tx++) {
+      const shade = 15 + Math.floor(rand() * 8);
+      aCtx.fillStyle = `rgb(${shade}, ${shade + 4}, ${shade + 11})`;
+      aCtx.fillRect(tx * step + 2, ty * step + 2, step - 4, step - 4);
+
+      // Subtle mineral veining across each large obsidian slab
+      aCtx.strokeStyle = `rgba(182, 162, 120, ${0.03 + rand() * 0.04})`;
+      aCtx.lineWidth = 1.2;
+      aCtx.beginPath();
+      const vx = tx * step + rand() * step;
+      const vy = ty * step;
+      aCtx.moveTo(vx, vy);
+      aCtx.bezierCurveTo(
+        tx * step + rand() * step,
+        ty * step + step * 0.35,
+        tx * step + rand() * step,
+        ty * step + step * 0.7,
+        tx * step + rand() * step,
+        ty * step + step
+      );
+      aCtx.stroke();
+
+      // Subtle dark grout bevels
+      aCtx.strokeStyle = '#090c14';
+      aCtx.lineWidth = 3;
+      aCtx.strokeRect(tx * step + 1.5, ty * step + 1.5, step - 3, step - 3);
+
+      bCtx.strokeStyle = '#383838';
+      bCtx.lineWidth = 3;
+      bCtx.strokeRect(tx * step + 1.5, ty * step + 1.5, step - 3, step - 3);
+    }
+  }
+
+  const albedo = trackTex(new THREE.CanvasTexture(albC));
+  albedo.colorSpace = THREE.SRGBColorSpace;
+  albedo.wrapS = THREE.RepeatWrapping;
+  albedo.wrapT = THREE.RepeatWrapping;
+  albedo.repeat.set(11, 9);
+  albedo.anisotropy = maxAniso;
+
+  const bump = trackTex(new THREE.CanvasTexture(bmpC));
+  bump.colorSpace = THREE.NoColorSpace;
+  bump.wrapS = THREE.RepeatWrapping;
+  bump.wrapT = THREE.RepeatWrapping;
+  bump.repeat.set(11, 9);
+
+  return { albedo, bump };
+}
+
+/**
+ * Generates a high-DPI procedural NVMe/SRAM Cache Flash Cabinet texture set
+ * (albedo + emissive + bump) with dense U.2 hot-swap flash sleds, honeycomb
+ * airflow perforations, activity LED matrices, and redundant PSU bays.
+ */
+function createNvmeCacheRackTextures(
+  maxAniso: number,
+  trackTex: <T extends THREE.Texture>(t: T) => T
+): {
+  albedo: THREE.CanvasTexture;
+  emissive: THREE.CanvasTexture;
+  bump: THREE.CanvasTexture;
+} {
+  const w = 512;
+  const h = 1024;
+
+  const albC = document.createElement('canvas');
+  albC.width = w;
+  albC.height = h;
+  const aCtx = albC.getContext('2d')!;
+
+  const emiC = document.createElement('canvas');
+  emiC.width = w;
+  emiC.height = h;
+  const eCtx = emiC.getContext('2d')!;
+
+  const bmpC = document.createElement('canvas');
+  bmpC.width = w;
+  bmpC.height = h;
+  const bCtx = bmpC.getContext('2d')!;
+
+  aCtx.fillStyle = '#0f1622';
+  aCtx.fillRect(0, 0, w, h);
+  eCtx.fillStyle = '#000000';
+  eCtx.fillRect(0, 0, w, h);
+  bCtx.fillStyle = '#808080';
+  bCtx.fillRect(0, 0, w, h);
+
+  // Side champagne-anodized mounting rails with rack-U notches
+  aCtx.fillStyle = '#1f2937';
+  aCtx.fillRect(0, 0, 26, h);
+  aCtx.fillRect(w - 26, 0, 26, h);
+  aCtx.fillStyle = '#6f5c39';
+  aCtx.fillRect(24, 0, 3, h);
+  aCtx.fillRect(w - 27, 0, 3, h);
+
+  for (let y = 14; y < h; y += 22) {
+    aCtx.fillStyle = '#070a10';
+    aCtx.fillRect(9, y, 8, 8);
+    aCtx.fillRect(w - 17, y, 8, 8);
+    bCtx.fillStyle = '#202020';
+    bCtx.fillRect(9, y, 8, 8);
+    bCtx.fillRect(w - 17, y, 8, 8);
+  }
+
+  // 22 high-density 2U NVMe flash drawer chassis
+  const units = 22;
+  const unitH = Math.floor((h - 44) / units);
+  for (let u = 0; u < units; u++) {
+    const uy = 22 + u * unitH;
+    const isSwitch = u === 0 || u === 10 || u === 21;
+
+    aCtx.fillStyle = isSwitch ? '#172030' : '#141c29';
+    aCtx.fillRect(32, uy + 2, w - 64, unitH - 4);
+    bCtx.fillStyle = '#a8a8a8';
+    bCtx.fillRect(32, uy + 2, w - 64, unitH - 4);
+
+    aCtx.fillStyle = '#080b12';
+    aCtx.fillRect(32, uy + unitH - 2, w - 64, 2);
+    bCtx.fillStyle = '#242424';
+    bCtx.fillRect(32, uy + unitH - 2, w - 64, 2);
+
+    if (isSwitch) {
+      // Top-of-rack optical switch QSFP-DD port banks
+      for (let p = 0; p < 16; p++) {
+        const px = 46 + p * 26;
+        aCtx.fillStyle = '#090d14';
+        aCtx.fillRect(px, uy + 8, 20, unitH - 18);
+        aCtx.strokeStyle = '#64748b';
+        aCtx.lineWidth = 1;
+        aCtx.strokeRect(px, uy + 8, 20, unitH - 18);
+        const ledCol = p % 4 === 0 ? '#34d399' : '#22d3ee';
+        eCtx.fillStyle = ledCol;
+        eCtx.fillRect(px + 3, uy + 5, 6, 3);
+        aCtx.fillStyle = ledCol;
+        aCtx.fillRect(px + 3, uy + 5, 6, 3);
+      }
+    } else {
+      // 8 vertical U.2 NVMe hot-swap drive caddies per drawer
+      const bays = 8;
+      const bayW = Math.floor((w - 86) / bays);
+      for (let b = 0; b < bays; b++) {
+        const bx = 42 + b * bayW;
+        aCtx.fillStyle = '#0c121d';
+        aCtx.fillRect(bx + 2, uy + 6, bayW - 5, unitH - 12);
+        bCtx.fillStyle = '#525252';
+        bCtx.fillRect(bx + 2, uy + 6, bayW - 5, unitH - 12);
+
+        // Perforated vent slots
+        aCtx.fillStyle = '#05080f';
+        for (let vx = bx + 6; vx < bx + bayW - 14; vx += 6) {
+          aCtx.fillRect(vx, uy + 10, 3, unitH - 20);
+        }
+
+        // Brushed latch tab
+        aCtx.fillStyle = '#d6b06b';
+        aCtx.fillRect(bx + bayW - 10, uy + 9, 4, unitH - 18);
+
+        // Activity & health micro-LEDs
+        const active = (u * 7 + b * 3) % 5 !== 0;
+        const ledColor = active ? ((u + b) % 6 === 0 ? '#34d399' : '#22d3ee') : '#1e3a5f';
+        eCtx.fillStyle = ledColor;
+        eCtx.fillRect(bx + 4, uy + 7, 4, 4);
+        aCtx.fillStyle = ledColor;
+        aCtx.fillRect(bx + 4, uy + 7, 4, 4);
+      }
+    }
+  }
+
+  const albedo = trackTex(new THREE.CanvasTexture(albC));
+  albedo.colorSpace = THREE.SRGBColorSpace;
+  albedo.wrapS = THREE.RepeatWrapping;
+  albedo.wrapT = THREE.RepeatWrapping;
+  albedo.anisotropy = maxAniso;
+
+  const emissive = trackTex(new THREE.CanvasTexture(emiC));
+  emissive.colorSpace = THREE.SRGBColorSpace;
+  emissive.wrapS = THREE.RepeatWrapping;
+  emissive.wrapT = THREE.RepeatWrapping;
+
+  const bump = trackTex(new THREE.CanvasTexture(bmpC));
+  bump.colorSpace = THREE.NoColorSpace;
+  bump.wrapS = THREE.RepeatWrapping;
+  bump.wrapT = THREE.RepeatWrapping;
+
+  return { albedo, emissive, bump };
 }
 
 export function buildMainOffice(
@@ -160,10 +433,8 @@ export function buildMainOffice(
   };
 
   // ==========================================================================
-  // 1. MATERIALS — warmer and brighter than the hall, so the office reads human
+  // 1. LUXURY EXECUTIVE ARCHITECTURE & SOVEREIGN HARDWARE MATERIALS
   // ==========================================================================
-  // Office-only procedural maps from the pure, tested recipes. Generated once here and
-  // tracked, so dispose() frees them. Small surfaces, so 512px (256px on software GL).
   const officeTexSize = chooseTextureSize(isSoftwareGl ? 'software' : 'compact', 512);
   const recipeTex = (
     data: Uint8ClampedArray,
@@ -185,387 +456,2200 @@ export function buildMainOffice(
     tex.repeat.set(rx, ry);
     tex.colorSpace = isColor ? THREE.SRGBColorSpace : THREE.NoColorSpace;
     tex.anisotropy = maxAniso;
-    tex.needsUpdate = true;
     return tex;
   };
-  const recipeMaps = (buf: TextureBuffers, rx: number, ry: number) => ({
-    map: recipeTex(buf.albedo, buf.width, true, rx, ry),
-    roughnessMap: recipeTex(buf.roughness, buf.width, false, rx, ry),
-    bumpMap: recipeTex(buf.bump, buf.width, false, rx, ry),
-  });
-  // Carpet tiles: 4 tiles per texture, repeated so each tile is roughly 1.9 units square.
-  const carpetMaps = recipeMaps(
-    carpetTile(officeTexSize, officeTexSize, 3101, { tiles: 4, color: [58, 65, 80] }),
-    4,
-    3
-  );
-  const walnutMaps = recipeMaps(woodGrain(officeTexSize, officeTexSize, 5113, { rings: 14 }), 1, 1);
-  const fabricMaps = recipeMaps(
-    carpetTile(officeTexSize, officeTexSize, 7207, { tiles: 8, color: [36, 42, 51] }),
-    1,
-    1
-  );
-  const ceilingMaps = recipeMaps(acousticCeilingTile(officeTexSize, officeTexSize, 8311, { tiles: 2 }), 6, 4);
 
+  const luxuryFloorTex = createLuxuryObsidianFloorTextures(maxAniso, trackTex);
   const floorMat = trackMat(
     new THREE.MeshStandardMaterial({
-      color: 0xffffff,
-      roughness: 1,
-      metalness: 0.02,
-      map: carpetMaps.map,
-      bumpMap: carpetMaps.bumpMap,
-      bumpScale: 0.03,
-      roughnessMap: carpetMaps.roughnessMap,
+      map: luxuryFloorTex.albedo,
+      bumpMap: luxuryFloorTex.bump,
+      bumpScale: 0.015,
+      roughness: 0.28,
+      metalness: 0.32,
     })
   );
 
-  const wallMat = trackMat(
-    new THREE.MeshStandardMaterial({ color: 0xc9cdd3, roughness: 0.73, metalness: 0.03 })
-  );
-  const trimMat = trackMat(
-    new THREE.MeshStandardMaterial({ color: 0x1f2328, roughness: 0.52, metalness: 0.42 })
-  );
-  const ceilMat = trackMat(
+  const woodBuf: TextureBuffers = woodGrain(officeTexSize, officeTexSize, 0x1055a2);
+  const woodMat = trackMat(
     new THREE.MeshStandardMaterial({
-      color: 0xc4c9d0,
-      roughness: 1,
-      metalness: 0.02,
-      map: ceilingMaps.map,
-      roughnessMap: ceilingMaps.roughnessMap,
-      bumpMap: ceilingMaps.bumpMap,
-      bumpScale: 0.02,
+      map: recipeTex(woodBuf.albedo, officeTexSize, true, 3, 2),
+      bumpMap: recipeTex(woodBuf.bump, officeTexSize, false, 3, 2),
+      bumpScale: 0.018,
+      color: 0x73523b,
+      roughness: 0.44,
+      metalness: 0.08,
     })
+  );
+
+  const ceilBuf: TextureBuffers = acousticCeilingTile(officeTexSize, officeTexSize, 0x30c3a1);
+  const ceilingMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      map: recipeTex(ceilBuf.albedo, officeTexSize, true, 16, 12),
+      bumpMap: recipeTex(ceilBuf.bump, officeTexSize, false, 16, 12),
+      bumpScale: 0.016,
+      color: 0x181f2c,
+      roughness: 0.82,
+      metalness: 0.14,
+    })
+  );
+
+  const upperWallMat = trackMat(
+    new THREE.MeshStandardMaterial({ color: 0x161d2b, roughness: 0.72, metalness: 0.18 })
+  );
+  const obsidianMat = trackMat(
+    new THREE.MeshStandardMaterial({ color: 0x141a24, roughness: 0.36, metalness: 0.78 })
+  );
+  const darkSteelMat = trackMat(
+    new THREE.MeshStandardMaterial({ color: 0x1c2534, roughness: 0.42, metalness: 0.76 })
+  );
+  const titaniumMat = trackMat(
+    new THREE.MeshStandardMaterial({ color: 0x9aa8bc, roughness: 0.24, metalness: 0.88 })
+  );
+  const brushedGoldMat = trackMat(
+    new THREE.MeshStandardMaterial({ color: 0xd6b06b, roughness: 0.26, metalness: 0.9 })
+  );
+  const satinBrassMat = trackMat(
+    new THREE.MeshStandardMaterial({ color: 0xb68d4c, roughness: 0.34, metalness: 0.84 })
+  );
+  const goldGlowMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: 0xfde68a,
+      emissive: new THREE.Color(0xd99b38),
+      emissiveIntensity: 1.15,
+      roughness: 0.24,
+      metalness: 0.4,
+    })
+  );
+  const serverArmorMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      map: textures.mainServerAlbedo,
+      bumpMap: textures.mainServerBump,
+      bumpScale: 0.055,
+      emissiveMap: textures.mainServerEmissive,
+      emissive: new THREE.Color(0x52c8ff),
+      emissiveIntensity: 0.95,
+      color: 0x93a8c4,
+      roughness: 0.32,
+      metalness: 0.82,
+    })
+  );
+  const hazardBandMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      map: textures.hazardAlbedo,
+      roughness: 0.56,
+      metalness: 0.28,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -1,
+    })
+  );
+  const cableBraidDarkMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      map: textures.cableBraidAlbedo,
+      bumpMap: textures.cableBraidBump,
+      bumpScale: 0.045,
+      color: 0x1b2330,
+      roughness: 0.48,
+      metalness: 0.42,
+    })
+  );
+  const cableBraidCyanMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      map: textures.cableBraidAlbedo,
+      bumpMap: textures.cableBraidBump,
+      bumpScale: 0.04,
+      color: 0x164e63,
+      emissive: new THREE.Color(0x0ea5e9),
+      emissiveIntensity: 0.42,
+      roughness: 0.36,
+      metalness: 0.45,
+    })
+  );
+  const cableBraidGoldMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      map: textures.cableBraidAlbedo,
+      bumpMap: textures.cableBraidBump,
+      bumpScale: 0.04,
+      color: 0x5c4827,
+      emissive: new THREE.Color(0xb68d4c),
+      emissiveIntensity: 0.22,
+      roughness: 0.34,
+      metalness: 0.68,
+    })
+  );
+  const cableBraidVioletMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      map: textures.cableBraidAlbedo,
+      bumpMap: textures.cableBraidBump,
+      bumpScale: 0.04,
+      color: 0x2e1f4d,
+      emissive: new THREE.Color(0x7c3aed),
+      emissiveIntensity: 0.36,
+      roughness: 0.38,
+      metalness: 0.42,
+    })
+  );
+  const pipeColdMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: 0x1e6091,
+      emissive: new THREE.Color(0x0ea5e9),
+      emissiveIntensity: 0.26,
+      roughness: 0.26,
+      metalness: 0.78,
+    })
+  );
+  const pipeHotMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: 0x991b1b,
+      emissive: new THREE.Color(0xe11d48),
+      emissiveIntensity: 0.24,
+      roughness: 0.26,
+      metalness: 0.78,
+    })
+  );
+  const coolantSightMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: 0x38bdf8,
+      emissive: new THREE.Color(0x22d3ee),
+      emissiveIntensity: 1.35,
+      roughness: 0.12,
+      metalness: 0.1,
+    })
+  );
+  const glassMat = trackMat(
+    new THREE.MeshPhysicalMaterial({
+      color: 0x93c5fd,
+      transparent: true,
+      opacity: 0.16,
+      roughness: 0.06,
+      metalness: 0.12,
+      depthWrite: false,
+    })
+  );
+  const smokedGlassMat = trackMat(
+    new THREE.MeshPhysicalMaterial({
+      color: 0x0e1c2e,
+      transparent: true,
+      opacity: 0.24,
+      roughness: 0.05,
+      metalness: 0.18,
+      depthWrite: false,
+    })
+  );
+  const grateFloorMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      map: textures.grateAlbedo,
+      bumpMap: textures.grateBump,
+      bumpScale: 0.03,
+      color: 0x64748b,
+      roughness: 0.44,
+      metalness: 0.72,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -2,
+    })
+  );
+  const chairFabricMat = trackMat(
+    new THREE.MeshStandardMaterial({ color: 0x1b2230, roughness: 0.86, metalness: 0.06 })
   );
   const panelLightMat = trackMat(
     new THREE.MeshStandardMaterial({
-      color: 0xf3f1ea,
-      emissive: new THREE.Color(0xf3f1ea),
-      emissiveIntensity: 1.25,
-      roughness: 0.4,
+      color: 0xfff8eb,
+      emissive: new THREE.Color(0xfef3dc),
+      emissiveIntensity: 1.0,
+      roughness: 0.2,
     })
   );
-  const woodMat = trackMat(
+  const coreCyanGlowMat = trackMat(
     new THREE.MeshStandardMaterial({
-      color: 0xffffff,
-      roughness: 1,
-      metalness: 0.05,
-      map: walnutMaps.map,
-      roughnessMap: walnutMaps.roughnessMap,
-      bumpMap: walnutMaps.bumpMap,
-      bumpScale: 0.012,
+      color: 0x7dd3fc,
+      emissive: new THREE.Color(0x22d3ee),
+      emissiveIntensity: 1.45,
+      roughness: 0.2,
     })
   );
-  const blackMat = trackMat(
-    new THREE.MeshStandardMaterial({ color: 0x1f2328, roughness: 0.46, metalness: 0.55 })
-  );
-  const glassMat = trackMat(
+  const deskGlowMat = trackMat(
     new THREE.MeshStandardMaterial({
-      color: 0xa8c6d8,
-      transparent: true,
-      opacity: 0.18,
-      roughness: 0.08,
-      metalness: 0.1,
-      side: THREE.DoubleSide,
+      color: 0xfde68a,
+      emissive: new THREE.Color(0xd6b06b),
+      emissiveIntensity: 0.85,
+      roughness: 0.25,
     })
   );
-  const shelfMat = trackMat(
-    new THREE.MeshStandardMaterial({ color: 0x4b5563, roughness: 0.6, metalness: 0.35 })
+  const fanBladeMat = trackMat(
+    new THREE.MeshStandardMaterial({ color: 0x263142, roughness: 0.32, metalness: 0.84 })
+  );
+  const fanWireMat = trackMat(
+    new THREE.MeshStandardMaterial({ color: 0x526175, roughness: 0.4, metalness: 0.82 })
   );
 
-  // ==========================================================================
-  // 2. SHELL — merged floor, walls and ceiling (one draw call each)
-  // ==========================================================================
-  const toWorldMatrix = (u: number, v: number, y: number, yaw = 0) => {
-    const w = officeToWorld(u, v);
-    _quat.setFromAxisAngle(_up, -OFFICE_SIDE_ANGLE + yaw);
-    _pos.set(w.x, y, w.z);
-    return _m4.compose(_pos, _quat, _scale).clone();
-  };
+  const nvmeTex = createNvmeCacheRackTextures(maxAniso, trackTex);
+  const nvmeRackFrontMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      map: nvmeTex.albedo,
+      emissiveMap: nvmeTex.emissive,
+      emissive: new THREE.Color(0xffffff),
+      emissiveIntensity: 1.15,
+      bumpMap: nvmeTex.bump,
+      bumpScale: 0.04,
+      roughness: 0.34,
+      metalness: 0.74,
+    })
+  );
 
-  const shellParts: THREE.BufferGeometry[] = [];
-  const pushBox = (
-    target: THREE.BufferGeometry[],
+  const officeFans: OfficeHardwareFan[] = [];
+
+  // Helper: place an office-local box into world space with static matrix
+  const placeBox = (
     w: number,
     h: number,
     d: number,
     u: number,
+    y: number,
     v: number,
-    y: number
-  ) => {
-    const g = new THREE.BoxGeometry(w, h, d);
-    g.applyMatrix4(toWorldMatrix(u, v, y));
-    target.push(g);
+    mat: THREE.Material,
+    extraYaw = 0,
+    castShadow = false,
+    receiveShadow = true
+  ): THREE.Mesh => {
+    const m = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(w, h, d)), mat);
+    const p = officeToWorld(u, v);
+    m.position.set(p.x, y, p.z);
+    m.rotation.y = -OFFICE_SIDE_ANGLE + extraYaw;
+    m.castShadow = castShadow && !isSoftwareGl;
+    m.receiveShadow = receiveShadow;
+    m.matrixAutoUpdate = false;
+    m.updateMatrix();
+    group.add(m);
+    return m;
   };
 
-  // Floor slab.
-  pushBox(shellParts, OFFICE_HALF_W * 2, 0.3, OFFICE_END_V, 0, OFFICE_END_V / 2, -0.15);
-  const floorGeo = trackGeo(mergeGeometries(shellParts, false)!);
-  shellParts.forEach((g) => g.dispose());
-  shellParts.length = 0;
-  const floorMesh = new THREE.Mesh(floorGeo, floorMat);
+  /**
+   * Builds a high-detail load-reactive RGB cooling fan assembly (deep shroud, pitched
+   * blades, chrome hub, concentric protective wire grille, and dual load-reactive halo rings).
+   */
+  const createHardwareFan = (
+    radius: number,
+    depth: number,
+    bladeCount: number,
+    axis: 'y' | 'z',
+    dir: number,
+    speedScale = 1.0
+  ): THREE.Group => {
+    const fanGroup = new THREE.Group();
+
+    const shroud = new THREE.Mesh(
+      trackGeo(new THREE.CylinderGeometry(radius, radius, depth, 28, 1, true)),
+      obsidianMat
+    );
+    if (axis === 'z') shroud.rotation.x = Math.PI / 2;
+    fanGroup.add(shroud);
+
+    const backing = new THREE.Mesh(
+      trackGeo(new THREE.CircleGeometry(radius * 0.96, 24)),
+      darkSteelMat
+    );
+    if (axis === 'y') {
+      backing.rotation.x = -Math.PI / 2;
+      backing.position.y = -depth * 0.44;
+    } else {
+      backing.position.z = -depth * 0.44;
+    }
+    fanGroup.add(backing);
+
+    const rgbRingMat = trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0x22d3ee,
+        emissive: new THREE.Color(0x22d3ee),
+        emissiveIntensity: 1.5,
+        roughness: 0.16,
+        metalness: 0.25,
+      })
+    );
+
+    const outerHalo = new THREE.Mesh(
+      trackGeo(new THREE.TorusGeometry(radius * 0.96, Math.max(0.024, radius * 0.048), 10, 32)),
+      rgbRingMat
+    );
+    const innerHalo = new THREE.Mesh(
+      trackGeo(new THREE.TorusGeometry(radius * 0.34, Math.max(0.016, radius * 0.032), 8, 22)),
+      rgbRingMat
+    );
+    if (axis === 'y') {
+      outerHalo.rotation.x = Math.PI / 2;
+      outerHalo.position.y = depth * 0.46;
+      innerHalo.rotation.x = Math.PI / 2;
+      innerHalo.position.y = depth * 0.48;
+    } else {
+      outerHalo.position.z = depth * 0.46;
+      innerHalo.position.z = depth * 0.48;
+    }
+    fanGroup.add(outerHalo, innerHalo);
+
+    const rotor = new THREE.Group();
+    const hub = new THREE.Mesh(
+      trackGeo(new THREE.CylinderGeometry(radius * 0.25, radius * 0.28, depth * 0.64, 18)),
+      brushedGoldMat
+    );
+    if (axis === 'z') hub.rotation.x = Math.PI / 2;
+    rotor.add(hub);
+
+    const bladeGeo = trackGeo(new THREE.BoxGeometry(radius * 0.28, depth * 0.14, radius * 0.68));
+    for (let b = 0; b < bladeCount; b++) {
+      const a = (b / bladeCount) * Math.PI * 2;
+      const bladePivot = new THREE.Group();
+      const blade = new THREE.Mesh(bladeGeo, fanBladeMat);
+      if (axis === 'y') {
+        bladePivot.rotation.y = a;
+        blade.position.set(0, 0, radius * 0.54);
+        blade.rotation.z = 0.44 * dir;
+      } else {
+        bladePivot.rotation.z = a;
+        blade.rotation.x = Math.PI / 2;
+        blade.position.set(0, radius * 0.54, 0);
+        blade.rotation.y = 0.44 * dir;
+      }
+      bladePivot.add(blade);
+      rotor.add(bladePivot);
+    }
+    fanGroup.add(rotor);
+
+    // Concentric wire grille + cross guard
+    for (const frac of [0.56, 0.78]) {
+      const guard = new THREE.Mesh(
+        trackGeo(new THREE.TorusGeometry(radius * frac, Math.max(0.01, radius * 0.016), 6, 26)),
+        fanWireMat
+      );
+      if (axis === 'y') {
+        guard.rotation.x = Math.PI / 2;
+        guard.position.y = depth * 0.5;
+      } else {
+        guard.position.z = depth * 0.5;
+      }
+      fanGroup.add(guard);
+    }
+    for (let g = 0; g < 2; g++) {
+      const bar = new THREE.Mesh(
+        trackGeo(new THREE.BoxGeometry(radius * 1.9, Math.max(0.016, radius * 0.025), 0.022)),
+        fanWireMat
+      );
+      if (axis === 'y') {
+        bar.rotation.x = Math.PI / 2;
+        bar.rotation.z = (g * Math.PI) / 2;
+        bar.position.y = depth * 0.51;
+      } else {
+        bar.rotation.z = (g * Math.PI) / 2;
+        bar.position.z = depth * 0.51;
+      }
+      fanGroup.add(bar);
+    }
+
+    officeFans.push({ rotor, rgbRingMat, currentSpeed: 5.0, dir, axis, speedScale });
+    return fanGroup;
+  };
+
+  // ==========================================================================
+  // 2. GRAND LUXURY CATHEDRAL SHELL (44m x 34m x 15.2m — ZERO Z-FIGHTING!)
+  // ==========================================================================
+  const roomW = OFFICE_HALF_W * 2;
+  const floorStartV = 0.72; // Clear of the Main Hall octagon floor edge
+  const floorLen = OFFICE_END_V - floorStartV;
+
+  // Polished dark veined obsidian-slate floor
+  const floorMesh = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(roomW, floorLen)), floorMat);
+  const fCenter = officeToWorld(0, floorStartV + floorLen / 2);
+  floorMesh.position.set(fCenter.x, 0.024, fCenter.z);
+  floorMesh.rotation.x = -Math.PI / 2;
+  floorMesh.rotation.z = -OFFICE_SIDE_ANGLE;
   floorMesh.receiveShadow = true;
   floorMesh.matrixAutoUpdate = false;
   floorMesh.updateMatrix();
   group.add(floorMesh);
 
-  // Walls: back, two sides, and the portal wall with its opening.
-  const wallParts: THREE.BufferGeometry[] = [];
-  const H = OFFICE_CEILING_Y;
-  // Back wall (behind the video wall).
-  pushBox(wallParts, OFFICE_HALF_W * 2, H, 0.4, 0, OFFICE_END_V, H / 2);
-  // East and west side walls.
-  pushBox(wallParts, 0.4, H, OFFICE_END_V, -OFFICE_HALF_W, OFFICE_END_V / 2, H / 2);
-  pushBox(wallParts, 0.4, H, OFFICE_END_V, OFFICE_HALF_W, OFFICE_END_V / 2, H / 2);
-  // Portal wall: two cheeks either side of the opening, plus a header above it.
-  const cheek = OFFICE_HALF_W - OFFICE_PORTAL_HALF_W;
-  pushBox(
-    wallParts,
-    cheek,
-    H,
-    0.4,
-    -OFFICE_PORTAL_HALF_W - cheek / 2,
-    0,
-    H / 2
+  // Luxury inlaid champagne-gold circular plaza rings around OMEGA-PRIME (polygonOffset prevents flicker!)
+  const goldInlayMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: 0xd6b06b,
+      emissive: new THREE.Color(0x70511e),
+      emissiveIntensity: 0.35,
+      roughness: 0.25,
+      metalness: 0.88,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -2,
+    })
   );
-  pushBox(wallParts, cheek, H, 0.4, OFFICE_PORTAL_HALF_W + cheek / 2, 0, H / 2);
-  pushBox(
-    wallParts,
-    OFFICE_PORTAL_HALF_W * 2,
-    H - OFFICE_PORTAL_HEIGHT,
-    0.4,
-    0,
-    0,
-    OFFICE_PORTAL_HEIGHT + (H - OFFICE_PORTAL_HEIGHT) / 2
-  );
-  const wallGeo = trackGeo(mergeGeometries(wallParts, false)!);
-  wallParts.forEach((g) => g.dispose());
-  const wallMesh = new THREE.Mesh(wallGeo, wallMat);
-  wallMesh.matrixAutoUpdate = false;
-  wallMesh.updateMatrix();
-  group.add(wallMesh);
+  const serverFloorPos = officeToWorld(MAIN_SERVER_CORE.u, MAIN_SERVER_CORE.v);
+  for (const [innerR, outerR] of [
+    [4.65, 4.86],
+    [5.6, 5.72],
+    [7.8, 7.98],
+  ] as const) {
+    const ring = new THREE.Mesh(trackGeo(new THREE.RingGeometry(innerR, outerR, 64)), goldInlayMat);
+    ring.position.set(serverFloorPos.x, 0.03, serverFloorPos.z);
+    ring.rotation.x = -Math.PI / 2;
+    ring.matrixAutoUpdate = false;
+    ring.updateMatrix();
+    group.add(ring);
+  }
+  // 8 radial gold compass spokes inlaid in the plaza floor
+  for (let i = 0; i < 8; i++) {
+    const a = (i / 8) * Math.PI * 2;
+    const spoke = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(0.14, 2.9)), goldInlayMat);
+    spoke.position.set(
+      serverFloorPos.x + Math.sin(a) * 6.3,
+      0.03,
+      serverFloorPos.z + Math.cos(a) * 6.3
+    );
+    spoke.rotation.x = -Math.PI / 2;
+    spoke.rotation.z = a;
+    spoke.matrixAutoUpdate = false;
+    spoke.updateMatrix();
+    group.add(spoke);
+  }
 
-  // Ceiling slab + emissive light panels (no real shadow lights).
-  const ceilParts: THREE.BufferGeometry[] = [];
-  pushBox(ceilParts, OFFICE_HALF_W * 2, 0.3, OFFICE_END_V, 0, OFFICE_END_V / 2, H + 0.15);
-  const ceilGeo = trackGeo(mergeGeometries(ceilParts, false)!);
-  ceilParts.forEach((g) => g.dispose());
-  const ceilMesh = new THREE.Mesh(ceilGeo, ceilMat);
+  // Soaring 15.2m acoustic ceiling slab
+  const ceilMesh = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(roomW, OFFICE_END_V)), ceilingMat);
+  const cCenter = officeToWorld(0, OFFICE_END_V / 2);
+  ceilMesh.position.set(cCenter.x, OFFICE_CEILING_Y, cCenter.z);
+  ceilMesh.rotation.x = Math.PI / 2;
+  ceilMesh.rotation.z = OFFICE_SIDE_ANGLE;
   ceilMesh.matrixAutoUpdate = false;
   ceilMesh.updateMatrix();
   group.add(ceilMesh);
 
-  const panelParts: THREE.BufferGeometry[] = [];
-  for (let r = 0; r < 4; r++) {
-    for (let c = 0; c < 3; c++) {
-      pushBox(
-        panelParts,
-        6.2,
-        0.12,
-        1.5,
-        -8.4 + c * 8.4,
-        3.4 + r * 5.0,
-        H - 0.08
-      );
+  // Structural coffered ceiling I-beams (obsidian web + brushed champagne-gold bottom flange)
+  const beamY = OFFICE_CEILING_Y - 0.36;
+  for (let v = 4.5; v <= OFFICE_END_V - 3.5; v += 6.2) {
+    placeBox(roomW - 0.8, 0.62, 0.44, 0, beamY, v, obsidianMat);
+    placeBox(roomW - 0.8, 0.08, 0.56, 0, beamY - 0.34, v, satinBrassMat);
+  }
+  for (const u of [-15.2, -7.8, 7.8, 15.2]) {
+    placeBox(0.42, 0.56, OFFICE_END_V - 1.2, u, beamY + 0.04, OFFICE_END_V / 2, obsidianMat);
+    placeBox(0.52, 0.07, OFFICE_END_V - 1.2, u, beamY - 0.26, OFFICE_END_V / 2, satinBrassMat);
+  }
+
+  // Recessed warm luxury architectural skylight LED coffers across the 15.2m ceiling
+  for (const u of [-11.5, 0.4, 11.5]) {
+    for (const v of [6.6, 13.0, 24.8, 30.6]) {
+      // Skip directly above OMEGA-PRIME where the giant cable rotunda sits
+      if (Math.abs(u - MAIN_SERVER_CORE.u) < 4.0 && v > 12.5 && v < 25.0) continue;
+      placeBox(4.8, 0.08, 2.2, u, OFFICE_CEILING_Y - 0.06, v, panelLightMat);
+      placeBox(5.1, 0.12, 0.12, u, OFFICE_CEILING_Y - 0.09, v - 1.15, satinBrassMat);
+      placeBox(5.1, 0.12, 0.12, u, OFFICE_CEILING_Y - 0.09, v + 1.15, satinBrassMat);
     }
   }
-  const panelGeo = trackGeo(mergeGeometries(panelParts, false)!);
-  panelParts.forEach((g) => g.dispose());
-  const panelMesh = new THREE.Mesh(panelGeo, panelLightMat);
-  panelMesh.matrixAutoUpdate = false;
-  panelMesh.updateMatrix();
-  group.add(panelMesh);
 
-  // Two cheap fill lights (never cast shadows).
-  const fillA = new THREE.PointLight(0xfff4e0, 36, 30, 2.1);
-  const fa = officeToWorld(-5, 7);
-  fillA.position.set(fa.x, H - 1.1, fa.z);
-  fillA.castShadow = false;
+  // Perimeter walls: dark walnut lower wainscoting (0..4.2m) + gold dado rail + obsidian slate upper (4.2..15.2m)
+  const dadoH = 4.2;
+  const upperH = OFFICE_CEILING_Y - dadoH;
+  const upperMidY = dadoH + upperH / 2;
+
+  // Back wall (v = OFFICE_END_V)
+  placeBox(roomW, dadoH, 0.44, 0, dadoH / 2, OFFICE_END_V + 0.18, woodMat);
+  placeBox(roomW, 0.14, 0.52, 0, dadoH, OFFICE_END_V + 0.14, brushedGoldMat);
+  placeBox(roomW, upperH, 0.44, 0, upperMidY, OFFICE_END_V + 0.18, upperWallMat);
+  placeBox(roomW, 0.24, 0.5, 0, 0.12, OFFICE_END_V + 0.12, obsidianMat);
+  placeBox(roomW, 0.36, 0.58, 0, OFFICE_CEILING_Y - 0.22, OFFICE_END_V + 0.1, obsidianMat);
+
+  // West & East side walls (u = ±OFFICE_HALF_W)
+  for (const side of [-1, 1]) {
+    const uw = side * (OFFICE_HALF_W + 0.18);
+    const uTrim = side * (OFFICE_HALF_W + 0.12);
+    placeBox(0.44, dadoH, OFFICE_END_V, uw, dadoH / 2, OFFICE_END_V / 2, woodMat);
+    placeBox(0.52, 0.14, OFFICE_END_V, uTrim, dadoH, OFFICE_END_V / 2, brushedGoldMat);
+    placeBox(0.44, upperH, OFFICE_END_V, uw, upperMidY, OFFICE_END_V / 2, upperWallMat);
+    placeBox(0.5, 0.24, OFFICE_END_V, uTrim, 0.12, OFFICE_END_V / 2, obsidianMat);
+    placeBox(0.58, 0.36, OFFICE_END_V, uTrim, OFFICE_CEILING_Y - 0.22, OFFICE_END_V / 2, obsidianMat);
+
+    // Monumental fluted obsidian pilasters with vertical champagne-gold fins & warm cove glow
+    for (let v = 3.5; v <= OFFICE_END_V - 3.0; v += 6.6) {
+      placeBox(0.74, OFFICE_CEILING_Y - 0.4, 0.96, side * (OFFICE_HALF_W - 0.28), OFFICE_CEILING_Y / 2, v, obsidianMat);
+      placeBox(0.14, OFFICE_CEILING_Y - 1.2, 0.22, side * (OFFICE_HALF_W - 0.66), OFFICE_CEILING_Y / 2, v, brushedGoldMat);
+      placeBox(0.06, OFFICE_CEILING_Y - 2.4, 0.08, side * (OFFICE_HALF_W - 0.62), OFFICE_CEILING_Y / 2, v - 0.52, goldGlowMat);
+      placeBox(0.06, OFFICE_CEILING_Y - 2.4, 0.08, side * (OFFICE_HALF_W - 0.62), OFFICE_CEILING_Y / 2, v + 0.52, goldGlowMat);
+    }
+  }
+
+  // Front wall (v = 0) flanking the 7.1m x 7.0m portal & monumental header up to 15.2m
+  const wingW = OFFICE_HALF_W - OFFICE_PORTAL_HALF_W;
+  for (const side of [-1, 1]) {
+    const wu = side * (OFFICE_PORTAL_HALF_W + wingW / 2);
+    placeBox(wingW, dadoH, 0.44, wu, dadoH / 2, 0.26, woodMat);
+    placeBox(wingW, 0.14, 0.52, wu, dadoH, 0.3, brushedGoldMat);
+    placeBox(wingW, upperH, 0.44, wu, upperMidY, 0.26, upperWallMat);
+    // Monumental portal flanking columns rising to ceiling
+    placeBox(0.95, OFFICE_CEILING_Y - 0.2, 1.15, side * (OFFICE_PORTAL_HALF_W + 0.52), OFFICE_CEILING_Y / 2, 0.52, obsidianMat);
+    placeBox(0.18, OFFICE_CEILING_Y - 0.8, 0.26, side * (OFFICE_PORTAL_HALF_W + 0.52), OFFICE_CEILING_Y / 2, 1.12, brushedGoldMat);
+  }
+  const hdrH = OFFICE_CEILING_Y - OFFICE_PORTAL_HEIGHT;
+  placeBox(OFFICE_PORTAL_HALF_W * 2 + 1.2, hdrH, 0.52, 0, OFFICE_PORTAL_HEIGHT + hdrH / 2, 0.26, upperWallMat);
+  // Portal bronze/gold architrave lintel
+  placeBox(OFFICE_PORTAL_HALF_W * 2 + 1.6, 0.46, 0.92, 0, OFFICE_PORTAL_HEIGHT + 0.22, 0.58, obsidianMat);
+  placeBox(OFFICE_PORTAL_HALF_W * 2 + 1.4, 0.14, 0.98, 0, OFFICE_PORTAL_HEIGHT + 0.02, 0.62, brushedGoldMat);
+
+  // Back wall flanking monumental pilasters
+  for (const u of [-21.5, -7.2, 7.6, 21.5]) {
+    placeBox(0.96, OFFICE_CEILING_Y - 0.4, 0.74, u, OFFICE_CEILING_Y / 2, OFFICE_END_V - 0.28, obsidianMat);
+    placeBox(0.22, OFFICE_CEILING_Y - 1.2, 0.14, u, OFFICE_CEILING_Y / 2, OFFICE_END_V - 0.66, brushedGoldMat);
+  }
+
+  // Warm luxury architectural lighting scaled for the 44m x 34m x 15.2m cathedral hall
+  const fillA = new THREE.PointLight(0xfff1dc, 34, 48, 1.45);
+  const lA = officeToWorld(-7.5, 11.5);
+  fillA.position.set(lA.x, 12.8, lA.z);
   group.add(fillA);
-  const fillB = new THREE.PointLight(0xe8f2ff, 30, 30, 2.1);
-  const fb = officeToWorld(5, 16);
-  fillB.position.set(fb.x, H - 1.1, fb.z);
-  fillB.castShadow = false;
+
+  const fillB = new THREE.PointLight(0xd8eeff, 38, 52, 1.45);
+  const lB = officeToWorld(7.5, 22.5);
+  fillB.position.set(lB.x, 12.8, lB.z);
   group.add(fillB);
 
-  // ==========================================================================
-  // 3. INSTANCED FURNITURE — desks, chairs, monitors (one draw call per part)
-  // ==========================================================================
-  /** Every desk that gets a physical desk mesh: the 12 clerk desks + 3 east desks. */
-  const allDesks = [
-    ...DESK_POSITIONS.map((d) => ({ u: d.u, v: d.v, yaw: d.yaw, halfU: DESK_HALF_U, halfV: DESK_HALF_V })),
-    { u: ARCHIVIST_DESK.u, v: ARCHIVIST_DESK.v, yaw: ARCHIVIST_DESK.yaw, halfU: 0.95, halfV: 1.5 },
-    { u: ROUTER_OPERATOR_DESK.u, v: ROUTER_OPERATOR_DESK.v, yaw: ROUTER_OPERATOR_DESK.yaw, halfU: 0.95, halfV: 1.5 },
-    { u: SUPERVISOR_DESK.u, v: SUPERVISOR_DESK.v, yaw: SUPERVISOR_DESK.yaw, halfU: 0.95, halfV: 1.5 },
-  ];
-
-  // Desk tops (walnut) — sized per desk via the instance matrix scale.
-  const deskTopGeo = trackGeo(new THREE.BoxGeometry(1, 0.12, 1));
-  const deskTops = new THREE.InstancedMesh(deskTopGeo, woodMat, allDesks.length);
-  deskTops.instanceMatrix.setUsage(THREE.StaticDrawUsage);
-  allDesks.forEach((d, i) => {
-    const w = officeToWorld(d.u, d.v);
-    _quat.setFromAxisAngle(_up, -OFFICE_SIDE_ANGLE + d.yaw);
-    _pos.set(w.x, 2.22, w.z);
-    _scale.set(d.halfU * 2, 1, d.halfV * 2);
-    deskTops.setMatrixAt(i, _m4.compose(_pos, _quat, _scale));
-  });
-  _scale.set(1, 1, 1);
-  deskTops.castShadow = false;
-  deskTops.receiveShadow = true;
-  group.add(deskTops);
-
-  // Desk legs (matte black): 4 per desk.
-  const legGeo = trackGeo(new THREE.BoxGeometry(0.12, 2.16, 0.12));
-  const legs = new THREE.InstancedMesh(legGeo, blackMat, allDesks.length * 4);
-  let legI = 0;
-  for (const d of allDesks) {
-    for (const [su, sv] of [
-      [-1, -1],
-      [1, -1],
-      [-1, 1],
-      [1, 1],
-    ] as const) {
-      const w = officeToWorld(d.u + su * (d.halfU - 0.18), d.v + sv * (d.halfV - 0.18));
-      _quat.setFromAxisAngle(_up, -OFFICE_SIDE_ANGLE);
-      _pos.set(w.x, 1.08, w.z);
-      legs.setMatrixAt(legI++, _m4.compose(_pos, _quat, _scale));
-    }
-  }
-  group.add(legs);
-
-  // Monitors: 2 per clerk desk, 1 per east desk.
-  const monitorGeo = trackGeo(new THREE.BoxGeometry(1.15, 0.72, 0.07));
-  const monitorMat = trackMat(
-    new THREE.MeshStandardMaterial({
-      color: 0x0b1220,
-      emissive: new THREE.Color(0x1b3b55),
-      emissiveIntensity: 0.85,
-      roughness: 0.3,
-      metalness: 0.2,
-    })
-  );
-  const monitorCount = DESK_POSITIONS.length * 2 + 3;
-  const monitors = new THREE.InstancedMesh(monitorGeo, monitorMat, monitorCount);
-  let monI = 0;
-  for (const d of DESK_POSITIONS) {
-    for (const off of [-0.68, 0.68]) {
-      const w = officeToWorld(d.u + off, d.v + 0.45);
-      _quat.setFromAxisAngle(_up, -OFFICE_SIDE_ANGLE + Math.PI);
-      _pos.set(w.x, 2.74, w.z);
-      monitors.setMatrixAt(monI++, _m4.compose(_pos, _quat, _scale));
-    }
-  }
-  for (const d of [ARCHIVIST_DESK, ROUTER_OPERATOR_DESK, SUPERVISOR_DESK]) {
-    const w = officeToWorld(d.u - 0.5, d.v);
-    _quat.setFromAxisAngle(_up, -OFFICE_SIDE_ANGLE + d.yaw + Math.PI);
-    _pos.set(w.x, 2.74, w.z);
-    monitors.setMatrixAt(monI++, _m4.compose(_pos, _quat, _scale));
-  }
-  group.add(monitors);
-
-  // Chairs: a seat pad + back, one per desk.
-  const chairSeatGeo = trackGeo(new THREE.BoxGeometry(0.95, 0.14, 0.95));
-  const chairMat = trackMat(
-    new THREE.MeshStandardMaterial({
-      color: 0xffffff,
-      roughness: 1,
-      metalness: 0.04,
-      map: fabricMaps.map,
-      roughnessMap: fabricMaps.roughnessMap,
-      bumpMap: fabricMaps.bumpMap,
-      bumpScale: 0.015,
-    })
-  );
-  const chairs = new THREE.InstancedMesh(chairSeatGeo, chairMat, allDesks.length * 2);
-  let chairI = 0;
-  for (const d of allDesks) {
-    const seatU = d.u + Math.sin(d.yaw) * 0;
-    const seatV = d.v - 1.6;
-    const ws = officeToWorld(seatU, seatV);
-    _quat.setFromAxisAngle(_up, -OFFICE_SIDE_ANGLE + d.yaw);
-    _pos.set(ws.x, 1.55, ws.z);
-    chairs.setMatrixAt(chairI++, _m4.compose(_pos, _quat, _scale));
-    // Backrest.
-    const wb = officeToWorld(seatU, seatV - 0.42);
-    _pos.set(wb.x, 2.12, wb.z);
-    _scale.set(1, 7.5, 0.18);
-    chairs.setMatrixAt(chairI++, _m4.compose(_pos, _quat, _scale));
-    _scale.set(1, 1, 1);
-  }
-  group.add(chairs);
+  const coreAccentLight = new THREE.PointLight(0x4fd1ff, 26, 28, 1.6);
+  const lCore = officeToWorld(MAIN_SERVER_CORE.u, MAIN_SERVER_CORE.v);
+  coreAccentLight.position.set(lCore.x, 5.2, lCore.z);
+  group.add(coreAccentLight);
 
   // ==========================================================================
-  // 4. CACHE BAY — glass partitions, shelf uprights and 64 instanced binders
+  // 3. SOVEREIGN KEY MASTER SERVER ("OMEGA-PRIME" — 8.2m DIA x 10.6m TALL!)
+  //    Monumental octagonal obsidian & champagne-gold flagship monolith,
+  //    deliberately larger and grander than the supporting AEGIS-00 Swarm Router.
   // ==========================================================================
-  const glassParts: THREE.BufferGeometry[] = [];
-  // Partition either side of the doorway gap.
-  const gN = new THREE.BoxGeometry(0.12, 4.3, CACHE_DOOR_V - 1.5 - CACHE_BAY.minV);
-  gN.applyMatrix4(
-    toWorldMatrix(CACHE_BAY.maxU, (CACHE_BAY.minV + CACHE_DOOR_V - 1.5) / 2, 2.15)
-  );
-  glassParts.push(gN);
-  const gS = new THREE.BoxGeometry(0.12, 4.3, CACHE_BAY.maxV - (CACHE_DOOR_V + 1.5));
-  gS.applyMatrix4(
-    toWorldMatrix(CACHE_BAY.maxU, (CACHE_DOOR_V + 1.5 + CACHE_BAY.maxV) / 2, 2.15)
-  );
-  glassParts.push(gS);
-  const glassGeo = trackGeo(mergeGeometries(glassParts, false)!);
-  glassParts.forEach((g) => g.dispose());
-  const glassMesh = new THREE.Mesh(glassGeo, glassMat);
-  glassMesh.matrixAutoUpdate = false;
-  glassMesh.updateMatrix();
-  group.add(glassMesh);
+  const serverCenter = officeToWorld(MAIN_SERVER_CORE.u, MAIN_SERVER_CORE.v);
+  const heroGroup = new THREE.Group();
+  heroGroup.name = 'office_sovereign_key_server';
+  heroGroup.position.set(serverCenter.x, 0.024, serverCenter.z);
+  heroGroup.rotation.y = -OFFICE_SIDE_ANGLE + Math.PI; // Local +Z faces entrance portal (-v)
+  group.add(heroGroup);
 
-  // Shelf uprights and tier boards.
-  const shelfParts: THREE.BufferGeometry[] = [];
-  for (let c = 0; c <= CACHE_SHELF_COLS; c += 4) {
-    const v = CACHE_BAY.minV + 0.9 + (c / (CACHE_SHELF_COLS - 1)) * (CACHE_BAY.maxV - CACHE_BAY.minV - 1.8);
-    const g = new THREE.BoxGeometry(2.3, 5.4, 0.12);
-    g.applyMatrix4(toWorldMatrix(CACHE_BAY.minU + 1.15, v, 2.7));
-    shelfParts.push(g);
-  }
-  for (const tier of CACHE_SHELF_TIER_Y) {
-    const g = new THREE.BoxGeometry(2.3, 0.1, CACHE_BAY.maxV - CACHE_BAY.minV);
-    g.applyMatrix4(
-      toWorldMatrix(CACHE_BAY.minU + 1.15, (CACHE_BAY.minV + CACHE_BAY.maxV) / 2, tier - 0.32)
+  const hitProxies: THREE.Mesh[] = [];
+  const screenPickables: THREE.Mesh[] = [];
+
+  // Clickable proxy wrapping OMEGA-PRIME
+  const heroProxy = new THREE.Mesh(
+    trackGeo(new THREE.CylinderGeometry(4.2, 4.35, MAIN_SERVER_CORE.height, 8)),
+    trackMat(new THREE.MeshBasicMaterial({ visible: false }))
+  );
+  heroProxy.position.y = MAIN_SERVER_CORE.height / 2;
+  heroProxy.userData.entityId = MAIN_SERVER_CORE.id;
+  heroProxy.name = 'proxy_office_main_server';
+  heroGroup.add(heroProxy);
+  hitProxies.push(heroProxy);
+
+  // --- 3A. Two-Tier Octagonal Obsidian & Champagne-Gold Foundation Plinth (y = 0..0.78) ---
+  const plinthLower = new THREE.Mesh(
+    trackGeo(new THREE.CylinderGeometry(3.96, 4.24, 0.44, 8)),
+    obsidianMat
+  );
+  plinthLower.position.y = 0.22;
+  plinthLower.castShadow = !isSoftwareGl;
+  plinthLower.receiveShadow = true;
+  heroGroup.add(plinthLower);
+
+  const plinthGoldRing = new THREE.Mesh(
+    trackGeo(new THREE.CylinderGeometry(3.99, 4.02, 0.08, 8)),
+    brushedGoldMat
+  );
+  plinthGoldRing.position.y = 0.46;
+  heroGroup.add(plinthGoldRing);
+
+  const plinthUpper = new THREE.Mesh(
+    trackGeo(new THREE.CylinderGeometry(3.52, 3.88, 0.34, 8)),
+    darkSteelMat
+  );
+  plinthUpper.position.y = 0.65;
+  plinthUpper.castShadow = !isSoftwareGl;
+  heroGroup.add(plinthUpper);
+
+  const hazardCollar = new THREE.Mesh(
+    trackGeo(new THREE.CylinderGeometry(4.12, 4.26, 0.14, 8, 1, true)),
+    hazardBandMat
+  );
+  hazardCollar.position.y = 0.12;
+  heroGroup.add(hazardCollar);
+
+  // Subtle ambient gold/cyan under-plinth glow ring
+  const plinthHalo = new THREE.Mesh(
+    trackGeo(new THREE.TorusGeometry(4.28, 0.045, 8, 48)),
+    coreCyanGlowMat
+  );
+  plinthHalo.rotation.x = Math.PI / 2;
+  plinthHalo.position.y = 0.05;
+  heroGroup.add(plinthHalo);
+
+  // 8 Heavy Hydraulic Titanium & Gold Leveling Struts anchoring each octagonal corner
+  for (let i = 0; i < 8; i++) {
+    const a = (i / 8) * Math.PI * 2 + Math.PI / 8;
+    const strutPivot = new THREE.Group();
+    strutPivot.rotation.y = a;
+
+    const footPad = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.54, 0.14, 0.72)), obsidianMat);
+    footPad.position.set(0, 0.07, 4.18);
+    strutPivot.add(footPad);
+
+    const piston = new THREE.Mesh(
+      trackGeo(new THREE.CylinderGeometry(0.11, 0.14, 1.08, 12)),
+      titaniumMat
     );
-    shelfParts.push(g);
-  }
-  const shelfGeo = trackGeo(mergeGeometries(shelfParts, false)!);
-  shelfParts.forEach((g) => g.dispose());
-  const shelfMesh = new THREE.Mesh(shelfGeo, shelfMat);
-  shelfMesh.matrixAutoUpdate = false;
-  shelfMesh.updateMatrix();
-  group.add(shelfMesh);
+    piston.position.set(0, 0.56, 3.82);
+    piston.rotation.x = -0.58;
+    strutPivot.add(piston);
 
-  // 64 binders: one per cache slot, coloured per instance (cyan = stored, dim = empty).
-  const binderGeo = trackGeo(new THREE.BoxGeometry(1.5, 0.78, 0.3));
-  const binderMat = trackMat(
-    new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.62, metalness: 0.06 })
-  );
-  const binders = new THREE.InstancedMesh(binderGeo, binderMat, CACHE_SHELF_SLOT_COUNT);
-  binders.instanceColor = new THREE.InstancedBufferAttribute(
-    new Float32Array(CACHE_SHELF_SLOT_COUNT * 3),
-    3
-  );
-  const EMPTY_BINDER = new THREE.Color(0x2c333f);
-  for (let i = 0; i < CACHE_SHELF_SLOT_COUNT; i++) {
-    const slot = CACHE_SHELF_SLOTS[i];
-    const w = officeToWorld(slot.x, slot.z);
-    _quat.setFromAxisAngle(_up, -OFFICE_SIDE_ANGLE);
-    _pos.set(w.x, slot.y, w.z);
-    binders.setMatrixAt(i, _m4.compose(_pos, _quat, _scale));
-    binders.setColorAt(i, EMPTY_BINDER);
-  }
-  binders.instanceMatrix.setUsage(THREE.StaticDrawUsage);
-  group.add(binders);
+    const goldClamp = new THREE.Mesh(
+      trackGeo(new THREE.CylinderGeometry(0.16, 0.16, 0.18, 12)),
+      brushedGoldMat
+    );
+    goldClamp.position.set(0, 0.52, 3.84);
+    goldClamp.rotation.x = -0.58;
+    strutPivot.add(goldClamp);
 
-  /** Per-binder glow timers, used to flash a binder when it is filed or evicted. */
-  const binderGlow = new Float32Array(CACHE_SHELF_SLOT_COUNT);
-  const binderFilled = new Uint8Array(CACHE_SHELF_SLOT_COUNT);
+    heroGroup.add(strutPivot);
+  }
+
+  // --- 3B. Lower Octagonal Armored Compute Hull + 4 Giant Recessed RGB Intake Fans (y = 0.82..3.45) ---
+  const lowerHull = new THREE.Mesh(
+    trackGeo(new THREE.CylinderGeometry(3.16, 3.36, 2.62, 8)),
+    serverArmorMat
+  );
+  lowerHull.position.y = 2.13;
+  lowerHull.castShadow = !isSoftwareGl;
+  lowerHull.receiveShadow = true;
+  heroGroup.add(lowerHull);
+
+  // Machined champagne-gold lower & upper trim collars framing the lower hull
+  const lowerBelt = new THREE.Mesh(
+    trackGeo(new THREE.CylinderGeometry(3.24, 3.24, 0.16, 8)),
+    brushedGoldMat
+  );
+  lowerBelt.position.y = 3.44;
+  heroGroup.add(lowerBelt);
+
+  // 4 Massive Cardinal Intake Fan Bays (one on each main face: N/S/E/W)
+  for (let side = 0; side < 4; side++) {
+    const bayPivot = new THREE.Group();
+    bayPivot.rotation.y = (side * Math.PI) / 2;
+
+    const bayHousing = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(2.45, 2.18, 0.48)), obsidianMat);
+    bayHousing.position.set(0, 2.12, 2.98);
+    bayPivot.add(bayHousing);
+
+    // Champagne-gold chamfered bezel around each intake bay
+    const bezelTop = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(2.54, 0.1, 0.54)), brushedGoldMat);
+    bezelTop.position.set(0, 3.22, 2.98);
+    const bezelBot = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(2.54, 0.1, 0.54)), brushedGoldMat);
+    bezelBot.position.set(0, 1.02, 2.98);
+    bayPivot.add(bezelTop, bezelBot);
+
+    const intakeFan = createHardwareFan(0.84, 0.28, 7, 'z', side % 2 === 0 ? 1 : -1, 1.0);
+    intakeFan.position.set(0, 2.12, 3.16);
+    bayPivot.add(intakeFan);
+
+    // Side twin vertical status light bars flanking the intake fan
+    for (const sx of [-1.08, 1.08]) {
+      const strip = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.06, 1.64, 0.08)), coreCyanGlowMat);
+      strip.position.set(sx, 2.12, 3.24);
+      bayPivot.add(strip);
+    }
+
+    heroGroup.add(bayPivot);
+  }
+
+  // --- 3C. Towering 3.0m Windowed Quantum Optical Core Chamber (y = 3.45..6.45) ---
+  const chamberBotY = 3.5;
+  const chamberTopY = 6.45;
+  const chamberMidY = (chamberBotY + chamberTopY) / 2;
+  const chamberH = chamberTopY - chamberBotY;
+
+  // Heavy bolted pressure flanges top & bottom
+  for (const fy of [chamberBotY + 0.08, chamberTopY - 0.08]) {
+    const flange = new THREE.Mesh(
+      trackGeo(new THREE.CylinderGeometry(2.64, 2.64, 0.22, 24)),
+      obsidianMat
+    );
+    flange.position.y = fy;
+    heroGroup.add(flange);
+
+    const goldRing = new THREE.Mesh(
+      trackGeo(new THREE.TorusGeometry(2.62, 0.055, 10, 48)),
+      brushedGoldMat
+    );
+    goldRing.rotation.x = Math.PI / 2;
+    goldRing.position.y = fy;
+    heroGroup.add(goldRing);
+  }
+
+  // 24 Instanced Titanium Flange Bolts (top + bottom = 48 bolts)
+  const boltInst = new THREE.InstancedMesh(
+    trackGeo(new THREE.CylinderGeometry(0.045, 0.045, 0.14, 6)),
+    titaniumMat,
+    48
+  );
+  let bIdx = 0;
+  for (const fy of [chamberBotY + 0.16, chamberTopY - 0.16]) {
+    for (let k = 0; k < 24; k++) {
+      const a = (k / 24) * Math.PI * 2;
+      _pos.set(Math.sin(a) * 2.48, fy, Math.cos(a) * 2.48);
+      boltInst.setMatrixAt(bIdx++, _m4.compose(_pos, _quat.identity(), _scale.set(1, 1, 1)));
+    }
+  }
+  boltInst.instanceMatrix.needsUpdate = true;
+  heroGroup.add(boltInst);
+
+  // Rotating superconducting central spindle + 9 glowing coaxial induction coils + Quantum Crystal
+  const coreSpindleGroup = new THREE.Group();
+  coreSpindleGroup.position.y = chamberMidY;
+  heroGroup.add(coreSpindleGroup);
+
+  const spindleShaft = new THREE.Mesh(
+    trackGeo(new THREE.CylinderGeometry(0.28, 0.28, chamberH - 0.18, 20)),
+    titaniumMat
+  );
+  coreSpindleGroup.add(spindleShaft);
+
+  const coreCrystalMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: 0x38bdf8,
+      emissive: new THREE.Color(0x22d3ee),
+      emissiveIntensity: 1.85,
+      roughness: 0.1,
+      metalness: 0.25,
+    })
+  );
+  const coreHeart = new THREE.Mesh(trackGeo(new THREE.IcosahedronGeometry(0.76, 1)), coreCrystalMat);
+  coreSpindleGroup.add(coreHeart);
+
+  const coreCageWire = new THREE.Mesh(
+    trackGeo(new THREE.OctahedronGeometry(0.98, 0)),
+    trackMat(
+      new THREE.MeshBasicMaterial({
+        color: 0xfde68a,
+        wireframe: true,
+        transparent: true,
+        opacity: 0.55,
+      })
+    )
+  );
+  coreSpindleGroup.add(coreCageWire);
+
+  for (let c = 0; c < 9; c++) {
+    const cy = -1.16 + c * 0.29;
+    const isCenter = Math.abs(c - 4) <= 1;
+    const rCoil = isCenter ? 0.94 : 0.62;
+    const coil = new THREE.Mesh(
+      trackGeo(new THREE.TorusGeometry(rCoil, 0.036, 8, 28)),
+      c % 2 === 0 ? coreCyanGlowMat : brushedGoldMat
+    );
+    coil.rotation.x = Math.PI / 2;
+    coil.position.y = cy;
+    coreSpindleGroup.add(coil);
+  }
+
+  // 3 Counter-Rotating Precision Machined Gimbal Rings with Optical Emitter Pods
+  const gimbalOuter = new THREE.Group();
+  gimbalOuter.position.y = chamberMidY;
+  const gimbalOuterRing = new THREE.Mesh(
+    trackGeo(new THREE.TorusGeometry(1.74, 0.068, 12, 48)),
+    brushedGoldMat
+  );
+  gimbalOuter.add(gimbalOuterRing);
+  for (let p = 0; p < 8; p++) {
+    const a = (p / 8) * Math.PI * 2;
+    const pod = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.18, 0.18, 0.26)), obsidianMat);
+    pod.position.set(Math.cos(a) * 1.74, Math.sin(a) * 1.74, 0);
+    pod.rotation.z = a;
+    const tip = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.055, 8, 8)), coreCyanGlowMat);
+    tip.position.set(Math.cos(a) * 1.56, Math.sin(a) * 1.56, 0);
+    gimbalOuter.add(pod, tip);
+  }
+  heroGroup.add(gimbalOuter);
+
+  const gimbalMid = new THREE.Group();
+  gimbalMid.position.y = chamberMidY;
+  const gimbalMidRing = new THREE.Mesh(
+    trackGeo(new THREE.TorusGeometry(1.42, 0.052, 10, 40)),
+    titaniumMat
+  );
+  gimbalMidRing.rotation.y = Math.PI / 2;
+  gimbalMid.add(gimbalMidRing);
+  for (let p = 0; p < 6; p++) {
+    const a = (p / 6) * Math.PI * 2;
+    const pod = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.14, 0.14, 0.18)), brushedGoldMat);
+    pod.position.set(0, Math.sin(a) * 1.42, Math.cos(a) * 1.42);
+    gimbalMid.add(pod);
+  }
+  heroGroup.add(gimbalMid);
+
+  const gimbalInner = new THREE.Group();
+  gimbalInner.position.y = chamberMidY;
+  const gimbalInnerRing = new THREE.Mesh(
+    trackGeo(new THREE.TorusGeometry(1.14, 0.036, 8, 36)),
+    coreCyanGlowMat
+  );
+  gimbalInnerRing.rotation.x = Math.PI / 3;
+  gimbalInner.add(gimbalInnerRing);
+  heroGroup.add(gimbalInner);
+
+  // 420 Additive Floating Quantum Core Particles swirling inside the chamber
+  const coreParticleCount = 420;
+  const pPosArr = new Float32Array(coreParticleCount * 3);
+  const pColArr = new Float32Array(coreParticleCount * 3);
+  const pAngles = new Float32Array(coreParticleCount);
+  const pRadii = new Float32Array(coreParticleCount);
+  const pHeights = new Float32Array(coreParticleCount);
+  const pSpeeds = new Float32Array(coreParticleCount);
+  let pSeed = 42077;
+  const pRand = () => {
+    pSeed = (pSeed * 1664525 + 1013904223) >>> 0;
+    return pSeed / 4294967296;
+  };
+  for (let i = 0; i < coreParticleCount; i++) {
+    pAngles[i] = pRand() * Math.PI * 2;
+    pRadii[i] = 0.68 + pRand() * 1.25;
+    pHeights[i] = (pRand() - 0.5) * (chamberH - 0.45);
+    pSpeeds[i] = (0.45 + pRand() * 1.15) * (i % 2 === 0 ? 1 : -1);
+    pPosArr[i * 3] = Math.cos(pAngles[i]) * pRadii[i];
+    pPosArr[i * 3 + 1] = pHeights[i];
+    pPosArr[i * 3 + 2] = Math.sin(pAngles[i]) * pRadii[i];
+    const isGold = i % 5 === 0;
+    pColArr[i * 3] = isGold ? 0.98 : 0.22;
+    pColArr[i * 3 + 1] = isGold ? 0.84 : 0.86;
+    pColArr[i * 3 + 2] = isGold ? 0.45 : 0.98;
+  }
+  const coreParticleGeo = trackGeo(new THREE.BufferGeometry());
+  coreParticleGeo.setAttribute('position', new THREE.BufferAttribute(pPosArr, 3));
+  coreParticleGeo.setAttribute('color', new THREE.BufferAttribute(pColArr, 3));
+  const coreParticles = new THREE.Points(
+    coreParticleGeo,
+    trackMat(
+      new THREE.PointsMaterial({
+        size: 0.085,
+        vertexColors: true,
+        transparent: true,
+        opacity: 0.88,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      })
+    )
+  );
+  coreParticles.position.y = chamberMidY;
+  heroGroup.add(coreParticles);
+
+  // Smoked Glass Optical Cylinder (depthWrite: false, renderOrder: 4 — zero flicker!)
+  const chamberGlass = new THREE.Mesh(
+    trackGeo(new THREE.CylinderGeometry(2.26, 2.26, chamberH - 0.16, 36, 1, true)),
+    smokedGlassMat
+  );
+  chamberGlass.position.y = chamberMidY;
+  chamberGlass.renderOrder = 4;
+  heroGroup.add(chamberGlass);
+
+  // 8 Vertical Champagne-Gold Inner Cage Bars + 8 Outer Guard Struts around the glass chamber
+  for (let i = 0; i < 8; i++) {
+    const a = (i / 8) * Math.PI * 2;
+    const bar = new THREE.Mesh(
+      trackGeo(new THREE.CylinderGeometry(0.055, 0.055, chamberH - 0.1, 10)),
+      brushedGoldMat
+    );
+    bar.position.set(Math.sin(a) * 2.36, chamberMidY, Math.cos(a) * 2.36);
+    heroGroup.add(bar);
+  }
+
+  // --- 3D. Upper Octagonal Command Hull + 4 LARGE 360° Embedded Live Screens (y = 6.45..9.05) ---
+  const upperHull = new THREE.Mesh(
+    trackGeo(new THREE.CylinderGeometry(3.32, 3.08, 2.58, 8)),
+    serverArmorMat
+  );
+  upperHull.position.y = 7.74;
+  upperHull.castShadow = !isSoftwareGl;
+  upperHull.receiveShadow = true;
+  heroGroup.add(upperHull);
+
+  const upperGoldBandBot = new THREE.Mesh(
+    trackGeo(new THREE.CylinderGeometry(3.16, 3.16, 0.12, 8)),
+    brushedGoldMat
+  );
+  upperGoldBandBot.position.y = 6.48;
+  const upperGoldBandTop = new THREE.Mesh(
+    trackGeo(new THREE.CylinderGeometry(3.42, 3.42, 0.16, 8)),
+    brushedGoldMat
+  );
+  upperGoldBandTop.position.y = 9.04;
+  heroGroup.add(upperGoldBandBot, upperGoldBandTop);
+
+  // Shared high-DPI canvas texture for all 4 embedded 360° Sovereign Hull Screens
+  const heroCanvas = document.createElement('canvas');
+  heroCanvas.width = 768;
+  heroCanvas.height = 480;
+  const heroCtx = heroCanvas.getContext('2d')!;
+  canvases.push({ canvas: heroCanvas, ctx: heroCtx });
+  const heroTex = trackTex(new THREE.CanvasTexture(heroCanvas));
+  heroTex.colorSpace = THREE.SRGBColorSpace;
+  heroTex.anisotropy = maxAniso;
+  heroTex.generateMipmaps = false;
+  heroTex.minFilter = THREE.LinearFilter;
+  heroTex.magFilter = THREE.LinearFilter;
+  const heroScreenMat = trackMat(new THREE.MeshBasicMaterial({ map: heroTex, toneMapped: false }));
+
+  // Mount an embedded live screen + SFP+ cage bank + twin looped fiber jumpers on ALL 4 cardinal sides!
+  const jumperGeoList: THREE.BufferGeometry[] = [];
+  for (let side = 0; side < 4; side++) {
+    const faceGroup = new THREE.Group();
+    faceGroup.rotation.y = (side * Math.PI) / 2;
+
+    const scrBezel = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(2.74, 1.72, 0.22)), obsidianMat);
+    scrBezel.position.set(0, 7.98, 2.98);
+    faceGroup.add(scrBezel);
+
+    // Champagne-gold inner frame rails around each hull screen
+    const topRail = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(2.8, 0.06, 0.25)), brushedGoldMat);
+    topRail.position.set(0, 8.85, 2.98);
+    const botRail = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(2.8, 0.06, 0.25)), brushedGoldMat);
+    botRail.position.set(0, 7.11, 2.98);
+    faceGroup.add(topRail, botRail);
+
+    const scrMesh = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(2.58, 1.56)), heroScreenMat);
+    scrMesh.position.set(0, 7.98, 3.11);
+    scrMesh.name = `office_hero_screen_${side}`;
+    scrMesh.userData.screenTarget = 'main-office';
+    scrMesh.userData.entityId = MAIN_SERVER_CORE.id;
+    faceGroup.add(scrMesh);
+    hitProxies.push(scrMesh);
+    screenPickables.push(scrMesh);
+
+    // SFP+ optical transceiver patch panel beneath each screen
+    const patchPanel = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(2.48, 0.36, 0.2)), darkSteelMat);
+    patchPanel.position.set(0, 6.84, 2.98);
+    faceGroup.add(patchPanel);
+
+    // 6 looped twin fiber jumper wires beneath each screen
+    for (let j = 0; j < 6; j++) {
+      const xA = -1.04 + j * 0.38;
+      const xB = xA + 0.24;
+      const rotY = (side * Math.PI) / 2;
+      const rotPt = (lx: number, ly: number, lz: number) =>
+        new THREE.Vector3(
+          lx * Math.cos(rotY) + lz * Math.sin(rotY),
+          ly,
+          -lx * Math.sin(rotY) + lz * Math.cos(rotY)
+        );
+      const curve = new THREE.CatmullRomCurve3([
+        rotPt(xA, 6.84, 3.08),
+        rotPt((xA + xB) * 0.5, 6.62 - (j % 2) * 0.08, 3.28),
+        rotPt(xB, 6.84, 3.08),
+      ]);
+      jumperGeoList.push(new THREE.TubeGeometry(curve, 10, 0.018, 6, false));
+    }
+
+    heroGroup.add(faceGroup);
+  }
+  if (jumperGeoList.length > 0) {
+    const mergedJumpers = mergeGeometries(jumperGeoList, false);
+    jumperGeoList.forEach((g) => g.dispose());
+    if (mergedJumpers) {
+      heroGroup.add(new THREE.Mesh(trackGeo(mergedJumpers), cableBraidCyanMat));
+    }
+  }
+
+  // --- 3E. 4 Towering Full-Height Corner Buttress Towers + Coolant Accumulators (y = 0.78..9.15) ---
+  const coolantTubeGeosCold: THREE.BufferGeometry[] = [];
+  const coolantTubeGeosHot: THREE.BufferGeometry[] = [];
+
+  for (let c = 0; c < 4; c++) {
+    const a = (c / 4) * Math.PI * 2 + Math.PI / 4;
+    const buttress = new THREE.Group();
+    buttress.rotation.y = a;
+
+    // Main vertical obsidian structural column
+    const colMesh = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.92, 8.38, 1.05)), obsidianMat);
+    colMesh.position.set(0, 4.97, 3.32);
+    colMesh.castShadow = !isSoftwareGl;
+    buttress.add(colMesh);
+
+    // Outer vertical chamfered brushed-gold armor spine
+    const goldSpine = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.2, 8.1, 0.14)), brushedGoldMat);
+    goldSpine.position.set(0, 4.97, 3.88);
+    buttress.add(goldSpine);
+
+    // Ribbed structural collar bands along the column
+    for (const cy of [1.4, 3.45, 5.0, 6.5, 8.6]) {
+      const collar = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(1.06, 0.22, 1.18)), darkSteelMat);
+      collar.position.set(0, cy, 3.32);
+      buttress.add(collar);
+
+      const trim = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(1.1, 0.06, 1.22)), brushedGoldMat);
+      trim.position.set(0, cy + 0.12, 3.32);
+      buttress.add(trim);
+    }
+
+    // Pressurized glowing Coolant Sight-Glass Accumulator Cylinder mounted cleanly on the middle tier
+    const tankGlass = new THREE.Mesh(
+      trackGeo(new THREE.CylinderGeometry(0.24, 0.24, 2.15, 16)),
+      coolantSightMat
+    );
+    tankGlass.position.set(0, 4.98, 4.02);
+    buttress.add(tankGlass);
+
+    for (const ty of [3.88, 6.08]) {
+      const cap = new THREE.Mesh(
+        trackGeo(new THREE.CylinderGeometry(0.3, 0.3, 0.22, 16)),
+        brushedGoldMat
+      );
+      cap.position.set(0, ty, 4.02);
+      buttress.add(cap);
+    }
+
+    // S-curved cold (left) & hot (right) insulated coolant tubes feeding the buttress column
+    const toLocal = (lx: number, ly: number, lz: number) =>
+      new THREE.Vector3(
+        lx * Math.cos(a) + lz * Math.sin(a),
+        ly,
+        -lx * Math.sin(a) + lz * Math.cos(a)
+      );
+    const coldCurve = new THREE.CatmullRomCurve3([
+      toLocal(-0.48, 0.9, 3.68),
+      toLocal(-0.62, 2.4, 3.92),
+      toLocal(-0.52, 4.98, 4.06),
+      toLocal(-0.62, 7.4, 3.92),
+      toLocal(-0.42, 8.9, 3.56),
+    ]);
+    const hotCurve = new THREE.CatmullRomCurve3([
+      toLocal(0.48, 0.9, 3.68),
+      toLocal(0.62, 2.4, 3.92),
+      toLocal(0.52, 4.98, 4.06),
+      toLocal(0.62, 7.4, 3.92),
+      toLocal(0.42, 8.9, 3.56),
+    ]);
+    coolantTubeGeosCold.push(new THREE.TubeGeometry(coldCurve, 24, 0.068, 8, false));
+    coolantTubeGeosHot.push(new THREE.TubeGeometry(hotCurve, 24, 0.068, 8, false));
+
+    heroGroup.add(buttress);
+  }
+
+  const mergedCold = mergeGeometries(coolantTubeGeosCold, false);
+  coolantTubeGeosCold.forEach((g) => g.dispose());
+  if (mergedCold) heroGroup.add(new THREE.Mesh(trackGeo(mergedCold), pipeColdMat));
+
+  const mergedHot = mergeGeometries(coolantTubeGeosHot, false);
+  coolantTubeGeosHot.forEach((g) => g.dispose());
+  if (mergedHot) heroGroup.add(new THREE.Mesh(trackGeo(mergedHot), pipeHotMat));
+
+  // --- 3F. Colossal Crown Deck, 2.45m 11-Blade RGB Turbine & 3.95m Cable Collar Ring (y = 9.05..10.6) ---
+  const crownDeck = new THREE.Mesh(
+    trackGeo(new THREE.CylinderGeometry(3.15, 3.45, 0.72, 8)),
+    obsidianMat
+  );
+  crownDeck.position.y = 9.42;
+  crownDeck.castShadow = !isSoftwareGl;
+  heroGroup.add(crownDeck);
+
+  const crownShroud = new THREE.Mesh(
+    trackGeo(new THREE.CylinderGeometry(2.68, 2.92, 0.56, 16)),
+    darkSteelMat
+  );
+  crownShroud.position.y = 10.02;
+  heroGroup.add(crownShroud);
+
+  const crownGoldRim = new THREE.Mesh(
+    trackGeo(new THREE.TorusGeometry(2.66, 0.075, 10, 48)),
+    brushedGoldMat
+  );
+  crownGoldRim.rotation.x = Math.PI / 2;
+  crownGoldRim.position.y = 10.3;
+  heroGroup.add(crownGoldRim);
+
+  // Giant 2.45m 11-blade Load-Reactive RGB Crown Exhaust Turbine
+  const crownTurbine = createHardwareFan(2.45, 0.44, 11, 'y', 1, 0.85);
+  crownTurbine.position.y = 10.12;
+  heroGroup.add(crownTurbine);
+
+  // 4 Tubular Brushed-Titanium Roll-Cage Grab Arches flanking the crown turbine
+  for (let i = 0; i < 4; i++) {
+    const a = (i / 4) * Math.PI * 2 + Math.PI / 4;
+    const archCurve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(Math.sin(a - 0.24) * 2.95, 9.74, Math.cos(a - 0.24) * 2.95),
+      new THREE.Vector3(Math.sin(a - 0.14) * 2.86, 10.56, Math.cos(a - 0.14) * 2.86),
+      new THREE.Vector3(Math.sin(a + 0.14) * 2.86, 10.56, Math.cos(a + 0.14) * 2.86),
+      new THREE.Vector3(Math.sin(a + 0.24) * 2.95, 9.74, Math.cos(a + 0.24) * 2.95),
+    ]);
+    const arch = new THREE.Mesh(
+      trackGeo(new THREE.TubeGeometry(archCurve, 18, 0.085, 8, false)),
+      titaniumMat
+    );
+    heroGroup.add(arch);
+  }
+
+  // Massive 3.95m-Radius Armored Cable-Termination Collar Ring + 8 Diagonal Gusset Struts
+  const collarY = 9.35;
+  const collarRadius = 3.95;
+  const collarRing = new THREE.Mesh(
+    trackGeo(new THREE.TorusGeometry(collarRadius, 0.2, 12, 48)),
+    obsidianMat
+  );
+  collarRing.rotation.x = Math.PI / 2;
+  collarRing.position.y = collarY;
+  heroGroup.add(collarRing);
+
+  const collarGoldTrim = new THREE.Mesh(
+    trackGeo(new THREE.TorusGeometry(collarRadius + 0.18, 0.048, 8, 48)),
+    brushedGoldMat
+  );
+  collarGoldTrim.rotation.x = Math.PI / 2;
+  collarGoldTrim.position.y = collarY;
+  heroGroup.add(collarGoldTrim);
+
+  for (let i = 0; i < 8; i++) {
+    const a = (i / 8) * Math.PI * 2;
+    const gusset = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.18, 1.38, 0.24)), darkSteelMat);
+    gusset.position.set(Math.sin(a) * 3.55, collarY - 0.44, Math.cos(a) * 3.55);
+    gusset.rotation.y = a;
+    gusset.rotation.x = 0.56;
+    heroGroup.add(gusset);
+  }
+
+  // 64 Instanced Compression Glands around the Crown Collar receiving all loose cables
+  const glandInst = new THREE.InstancedMesh(
+    trackGeo(new THREE.CylinderGeometry(0.08, 0.11, 0.34, 10)),
+    brushedGoldMat,
+    64
+  );
+  for (let i = 0; i < 64; i++) {
+    const isOuter = i >= 32;
+    const idx = i % 32;
+    const a = (idx / 32) * Math.PI * 2 + (isOuter ? Math.PI / 32 : 0);
+    const r = isOuter ? collarRadius + 0.08 : 3.22;
+    _pos.set(Math.sin(a) * r, isOuter ? collarY + 0.16 : 9.72, Math.cos(a) * r);
+    _quat.setFromAxisAngle(_up, a);
+    glandInst.setMatrixAt(i, _m4.compose(_pos, _quat, _scale.set(1, 1, 1)));
+  }
+  glandInst.instanceMatrix.needsUpdate = true;
+  heroGroup.add(glandInst);
 
   // ==========================================================================
-  // 5. VIDEO WALL — 6 CanvasTexture screens, redrawn at most at 4 Hz
+  // 4. INCREDIBLE 16.0m TECH ROOF: OVERHEAD ROTUNDA HUB + 4 CEILING TURBINES
+  //    + 4 SUSPENDED ROOF TELEMETRY SCREENS + 4 EXTERNAL INGRESS BULKHEADS
+  //    + 158 MAIN-ROOM-GRADE DUAL-LAYER ARMORED FIBER-OPTIC CABLES!
+  // ==========================================================================
+  const hubY = OFFICE_CEILING_Y - 0.82;
+  const hubGroup = new THREE.Group();
+  hubGroup.position.set(serverCenter.x, hubY, serverCenter.z);
+  hubGroup.rotation.y = -OFFICE_SIDE_ANGLE;
+  group.add(hubGroup);
+
+  const hubCore = new THREE.Mesh(
+    trackGeo(new THREE.CylinderGeometry(5.35, 4.85, 0.82, 8)),
+    obsidianMat
+  );
+  hubGroup.add(hubCore);
+
+  const hubGoldRing = new THREE.Mesh(
+    trackGeo(new THREE.TorusGeometry(5.05, 0.11, 10, 48)),
+    brushedGoldMat
+  );
+  hubGoldRing.rotation.x = Math.PI / 2;
+  hubGoldRing.position.y = -0.38;
+  hubGroup.add(hubGoldRing);
+
+  const hubGlowRing = new THREE.Mesh(
+    trackGeo(new THREE.TorusGeometry(4.3, 0.065, 8, 48)),
+    coreCyanGlowMat
+  );
+  hubGlowRing.rotation.x = Math.PI / 2;
+  hubGlowRing.position.y = -0.42;
+  hubGroup.add(hubGlowRing);
+
+  // 8 Radiating Roof Girders extending from the Octagonal Rotunda Hub across the 16.0m ceiling
+  for (let i = 0; i < 8; i++) {
+    const a = (i / 8) * Math.PI * 2;
+    const girder = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.48, 0.56, 8.2)), obsidianMat);
+    girder.position.set(Math.sin(a) * 8.6, 0.14, Math.cos(a) * 8.6);
+    girder.rotation.y = a;
+    hubGroup.add(girder);
+
+    const flange = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.58, 0.08, 8.1)), satinBrassMat);
+    flange.position.set(Math.sin(a) * 8.6, -0.16, Math.cos(a) * 8.6);
+    flange.rotation.y = a;
+    hubGroup.add(flange);
+  }
+
+  // 4 Recessed Load-Reactive Ceiling Exhaust Turbines mounted in the 16.0m roof coffers!
+  for (const [tu, tv, idx] of [
+    [-11.5, 8.8, 0],
+    [11.5, 8.8, 1],
+    [-11.5, 26.8, 2],
+    [11.5, 26.8, 3],
+  ] as const) {
+    const cFan = createHardwareFan(1.65, 0.42, 7, 'y', idx % 2 === 0 ? 1 : -1, 0.72);
+    const fPos = officeToWorld(tu, tv);
+    cFan.position.set(fPos.x, OFFICE_CEILING_Y - 0.24, fPos.z);
+    group.add(cFan);
+  }
+
+  // 4 Giant Angled Suspended Roof Telemetry Screens hanging around the Overhead Rotunda Hub!
+  // Reuses the live high-DPI heroTex canvas so all 4 roof screens pulse with real-time metrics!
+  for (let side = 0; side < 4; side++) {
+    const a = (side * Math.PI) / 2;
+    const scrMount = new THREE.Group();
+    scrMount.rotation.y = a;
+
+    const rDist = 7.4;
+    const sY = -2.35; // y ~ 12.8m world height, clearly above OMEGA-PRIME crown!
+    const sW = 5.4;
+    const sH = 2.4;
+
+    // Dual brushed-gold ceiling suspension rods connecting screen to roof girder
+    for (const sx of [-1.9, 1.9]) {
+      const rod = new THREE.Mesh(
+        trackGeo(new THREE.CylinderGeometry(0.055, 0.055, 1.45, 8)),
+        brushedGoldMat
+      );
+      rod.position.set(sx, sY + sH * 0.5 + 0.65, rDist);
+      scrMount.add(rod);
+    }
+
+    const tilt = new THREE.Group();
+    tilt.position.set(0, sY, rDist);
+    tilt.rotation.x = 0.36; // Angled downward so visitors on the floor read the roof displays effortlessly!
+
+    const housing = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(sW + 0.24, sH + 0.24, 0.16)), obsidianMat);
+    housing.position.z = -0.1;
+    tilt.add(housing);
+
+    const goldBar = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(sW + 0.28, 0.08, 0.2)), brushedGoldMat);
+    goldBar.position.set(0, sH * 0.5 + 0.12, -0.06);
+    tilt.add(goldBar);
+
+    const scrPlane = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(sW, sH)), heroScreenMat);
+    scrPlane.position.z = 0.02;
+    scrPlane.name = `office_roof_screen_${side}`;
+    scrPlane.userData.screenTarget = 'main-office';
+    scrPlane.userData.entityId = MAIN_SERVER_CORE.id;
+    tilt.add(scrPlane);
+    hitProxies.push(scrPlane);
+    screenPickables.push(scrPlane);
+
+    scrMount.add(tilt);
+    hubGroup.add(scrMount);
+  }
+
+  // 4 External Perimeter Wall Ingress Bulkhead Junction Boxes (high at y = 14.3m on all 4 outer walls!)
+  const wallBulkheads = [
+    { u: 0.4, v: 0.65, w: 6.4, h: 1.25, d: 0.62 }, // South portal upper ingress
+    { u: 0.4, v: OFFICE_END_V - 0.35, w: 6.4, h: 1.25, d: 0.62 }, // North back-wall external ingress
+    { u: -OFFICE_HALF_W + 0.35, v: MAIN_SERVER_CORE.v, w: 0.62, h: 1.25, d: 6.4 }, // West external ingress
+    { u: OFFICE_HALF_W - 0.35, v: MAIN_SERVER_CORE.v, w: 0.62, h: 1.25, d: 6.4 }, // East external ingress
+  ];
+  for (const bh of wallBulkheads) {
+    placeBox(bh.w, bh.h, bh.d, bh.u, 14.3, bh.v, obsidianMat);
+    placeBox(bh.w + 0.08, 0.1, bh.d + 0.08, bh.u, 13.66, bh.v, brushedGoldMat);
+  }
+
+  // Bottom Armored Cable Distribution Collar Ring around OMEGA-PRIME's Lower Plinth (y = 1.05m)
+  const lowerDistCollar = new THREE.Mesh(
+    trackGeo(new THREE.TorusGeometry(3.88, 0.14, 10, 48)),
+    obsidianMat
+  );
+  lowerDistCollar.rotation.x = Math.PI / 2;
+  lowerDistCollar.position.y = 1.02;
+  heroGroup.add(lowerDistCollar);
+  const lowerDistGold = new THREE.Mesh(
+    trackGeo(new THREE.TorusGeometry(4.02, 0.045, 8, 48)),
+    brushedGoldMat
+  );
+  lowerDistGold.rotation.x = Math.PI / 2;
+  lowerDistGold.position.y = 1.02;
+  heroGroup.add(lowerDistGold);
+
+  // Twin Back-Wall Media Controller Rack Enclosures (cleanly receive lower display fiber trunks!)
+  for (const cu of [-13.8, 13.8]) {
+    placeBox(2.4, 2.1, 1.05, cu, 1.08, OFFICE_END_V - 0.78, obsidianMat, 0, true, true);
+    placeBox(2.48, 0.08, 1.12, cu, 2.15, OFFICE_END_V - 0.78, brushedGoldMat);
+  }
+
+  // Collect ALL 158 Main-Room-Style Dual-Layer Armored Fiber-Optic Cables into 1 batched build!
+  const officeArmoredSpecs: ArmoredFiberCableSpec[] = [];
+
+  // --- 4A. 32 EXTERNAL WALL-TO-ROOF-HUB INCOMING ARMORED FIBER TRUNKS (from all 4 outer walls INTO Hub!) ---
+  for (let side = 0; side < 4; side++) {
+    for (let k = 0; k < 8; k++) {
+      const spread = (k - 3.5) * 0.72;
+      let startW: { x: number; z: number };
+      let targetAngle: number;
+      if (side === 0) {
+        startW = officeToWorld(0.4 + spread, 0.85);
+        targetAngle = Math.PI + spread * 0.14;
+      } else if (side === 1) {
+        startW = officeToWorld(0.4 + spread, OFFICE_END_V - 0.55);
+        targetAngle = -spread * 0.14;
+      } else if (side === 2) {
+        startW = officeToWorld(-OFFICE_HALF_W + 0.55, MAIN_SERVER_CORE.v + spread);
+        targetAngle = -Math.PI / 2 - spread * 0.14;
+      } else {
+        startW = officeToWorld(OFFICE_HALF_W - 0.55, MAIN_SERVER_CORE.v + spread);
+        targetAngle = Math.PI / 2 + spread * 0.14;
+      }
+      const p0 = new THREE.Vector3(startW.x, 14.28, startW.z);
+      const hubAng = targetAngle - OFFICE_SIDE_ANGLE;
+      const p2 = new THREE.Vector3(
+        serverCenter.x + Math.sin(hubAng) * 4.95,
+        hubY - 0.12,
+        serverCenter.z + Math.cos(hubAng) * 4.95
+      );
+      const p1 = p0.clone().lerp(p2, 0.5);
+      p1.y -= 0.85 + (k % 3) * 0.28;
+      officeArmoredSpecs.push({
+        curve: new THREE.CatmullRomCurve3([p0, p1, p2]),
+        radius: k % 3 === 0 ? 0.074 : 0.058,
+        fiberColor: side === 0 ? COL_ROUTER : side === 1 ? COL_DB : side === 2 ? COL_CACHE : COL_GOLD,
+        segments: 26,
+        twistTurns: 5.0,
+        pulseSpeed: 1.05 + (k % 3) * 0.14,
+        dir: 1,
+        phase: side * 0.65 + k * 0.21,
+      });
+    }
+  }
+
+  // --- 4B. 64 LOOSE SWEEPING ROOF-HUB-TO-OMEGA-PRIME TOP COLLAR ARMORED CABLES! ---
+  for (let i = 0; i < 32; i++) {
+    const a = (i / 32) * Math.PI * 2;
+    const cosA = Math.cos(a);
+    const sinA = Math.sin(a);
+    const rTop = 4.65 + (i % 3) * 0.24;
+    const rBot = 3.22;
+    const slackR = 0.68 + (i % 4) * 0.34;
+    const sagDip = 0.46 + (i % 3) * 0.28;
+    const swirl = (i % 2 === 0 ? 1 : -1) * 0.09;
+
+    const p0 = new THREE.Vector3(serverCenter.x + sinA * rTop, hubY - 0.34, serverCenter.z + cosA * rTop);
+    const p1 = new THREE.Vector3(
+      serverCenter.x + Math.sin(a + swirl) * (rTop + slackR * 0.55),
+      hubY - 2.65 - sagDip * 0.5,
+      serverCenter.z + Math.cos(a + swirl) * (rTop + slackR * 0.55)
+    );
+    const p2 = new THREE.Vector3(
+      serverCenter.x + Math.sin(a + swirl * 0.5) * (rBot + slackR),
+      collarY + 0.58 - sagDip * 0.35,
+      serverCenter.z + Math.cos(a + swirl * 0.5) * (rBot + slackR)
+    );
+    const p3 = new THREE.Vector3(serverCenter.x + sinA * rBot, 9.72, serverCenter.z + cosA * rBot);
+
+    officeArmoredSpecs.push({
+      curve: new THREE.CatmullRomCurve3([p0, p1, p2, p3]),
+      radius: i % 4 === 0 ? 0.072 : 0.056,
+      fiberColor: i % 5 === 0 ? COL_GOLD : i % 3 === 0 ? COL_CACHE : COL_ROUTER,
+      segments: 24,
+      twistTurns: 4.2,
+      pulseSpeed: 1.0 + (i % 4) * 0.14,
+      dir: 1,
+      phase: i * 0.19,
+    });
+  }
+
+  for (let i = 0; i < 32; i++) {
+    const girderIdx = Math.floor(i / 4);
+    const subIdx = i % 4;
+    const aBase = (girderIdx / 8) * Math.PI * 2;
+    const aSpread = (subIdx - 1.5) * 0.14;
+    const aTop = aBase + aSpread * 0.55;
+    const aBot = aBase + aSpread + Math.PI / 32;
+
+    const rTop = 7.6 + subIdx * 1.18;
+    const rBot = collarRadius + 0.08;
+    const sagExtra = 1.25 + (subIdx % 3) * 0.55;
+
+    const p0 = new THREE.Vector3(
+      serverCenter.x + Math.sin(aTop) * rTop,
+      hubY - 0.16,
+      serverCenter.z + Math.cos(aTop) * rTop
+    );
+    const p1 = new THREE.Vector3(
+      serverCenter.x + Math.sin((aTop + aBot) * 0.5) * ((rTop + rBot) * 0.58),
+      hubY - 3.35 - sagExtra,
+      serverCenter.z + Math.cos((aTop + aBot) * 0.5) * ((rTop + rBot) * 0.58)
+    );
+    const p2 = new THREE.Vector3(
+      serverCenter.x + Math.sin(aBot) * (rBot + 1.38 + (subIdx % 2) * 0.45),
+      collarY - 0.35 - sagExtra * 0.48,
+      serverCenter.z + Math.cos(aBot) * (rBot + 1.38 + (subIdx % 2) * 0.45)
+    );
+    const p3 = new THREE.Vector3(
+      serverCenter.x + Math.sin(aBot) * rBot,
+      collarY + 0.12,
+      serverCenter.z + Math.cos(aBot) * rBot
+    );
+
+    officeArmoredSpecs.push({
+      curve: new THREE.CatmullRomCurve3([p0, p1, p2, p3]),
+      radius: subIdx === 1 ? 0.074 : 0.056,
+      fiberColor: subIdx === 0 ? COL_CACHE : subIdx === 3 ? COL_GOLD : COL_ROUTER,
+      segments: 26,
+      twistTurns: 5.0,
+      pulseSpeed: 0.95 + subIdx * 0.15,
+      dir: 1,
+      phase: i * 0.23,
+    });
+  }
+
+  // --- 4C. 24 LOOSE HANGING CATENARY ARMORED CABLES DIRECTLY FROM OMEGA-PRIME TO ALL 4 L1 CACHE RACKS! ---
+  const cacheCurves: THREE.CatmullRomCurve3[] = [];
+  for (let i = 0; i < 24; i++) {
+    const frac = i / 23;
+    const vCache = CACHE_BAY.minV + 1.6 + frac * (CACHE_BAY.maxV - CACHE_BAY.minV - 3.2);
+    const vServer = MAIN_SERVER_CORE.v + (frac - 0.5) * 5.8;
+    const yStart = 6.28; // Lands cleanly right inside the top gland rail of the 4 NVMe Cache cabinets!
+    const yEnd = i < 12 ? 9.15 - (i % 3) * 0.26 : 7.65 - (i % 3) * 0.24;
+    const sag = 1.05 + ((i * 7) % 5) * 0.26;
+
+    let pts: THREE.Vector3[];
+    if (i < 12) {
+      const basePts = buildCacheBusConduitPoints((frac - 0.5) * 4.8, ((i % 3) - 1) * 0.28, sag);
+      const p0 = new THREE.Vector3(basePts[0].x, basePts[0].y, basePts[0].z);
+      const pMid = new THREE.Vector3(basePts[1].x, basePts[1].y, basePts[1].z);
+      const p2 = new THREE.Vector3(basePts[2].x, yStart, basePts[2].z);
+      const pQ1 = p0.clone().lerp(pMid, 0.5);
+      pQ1.y -= sag * 0.22;
+      const pQ3 = pMid.clone().lerp(p2, 0.5);
+      pQ3.y -= sag * 0.22;
+      pts = [p0, pQ1, pMid, pQ3, p2];
+    } else {
+      const wServer = officeToWorld(MAIN_SERVER_CORE.u - MAIN_SERVER_CORE.halfU + 0.35, vServer);
+      const wMidA = officeToWorld(-7.8, (vServer * 2 + vCache) / 3);
+      const wMidB = officeToWorld(-12.6, (vServer + vCache * 2) / 3);
+      const wCache = officeToWorld(CACHE_BAY.minU + 2.3, vCache);
+      const lowY = Math.max(4.75, Math.min(yStart, yEnd) - sag);
+      pts = [
+        new THREE.Vector3(wServer.x, yEnd, wServer.z),
+        new THREE.Vector3(wMidA.x, lowY + 0.18, wMidA.z),
+        new THREE.Vector3(wMidB.x, lowY, wMidB.z),
+        new THREE.Vector3(wCache.x, yStart, wCache.z),
+      ];
+    }
+
+    const curve = new THREE.CatmullRomCurve3(pts);
+    cacheCurves.push(curve);
+    officeArmoredSpecs.push({
+      curve,
+      radius: i % 4 === 0 ? 0.068 : 0.052,
+      fiberColor: i % 5 === 0 ? COL_GOLD : COL_CACHE,
+      segments: 28,
+      twistTurns: 5.2,
+      pulseSpeed: 1.2 + (i % 4) * 0.15,
+      dir: i % 2 === 0 ? 1 : -1,
+      phase: i * 0.27,
+    });
+  }
+
+  // Twin chilled liquid-cooling overhead bridge pipes linking OMEGA-PRIME <-> L1 Cache Bay
+  for (const [vo, mat] of [
+    [-2.4, pipeColdMat],
+    [2.4, pipeHotMat],
+  ] as const) {
+    const pS = officeToWorld(MAIN_SERVER_CORE.u - 3.6, MAIN_SERVER_CORE.v + vo);
+    const pC = officeToWorld(CACHE_BAY.minU + 2.1, MAIN_SERVER_CORE.v + vo);
+    const pM = officeToWorld(-9.8, MAIN_SERVER_CORE.v + vo);
+    const pipeCurve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(pS.x, 8.95, pS.z),
+      new THREE.Vector3(pM.x, 8.2, pM.z),
+      new THREE.Vector3(pC.x, 6.3, pC.z),
+    ]);
+    const pipeMesh = new THREE.Mesh(
+      trackGeo(new THREE.TubeGeometry(pipeCurve, 22, 0.11, 10, false)),
+      mat
+    );
+    pipeMesh.matrixAutoUpdate = false;
+    pipeMesh.updateMatrix();
+    group.add(pipeMesh);
+  }
+
+  // --- 4D. 20 BOTTOM-MANIFOLD ARMORED DISTRIBUTION CABLES FROM OMEGA-PRIME LOWER RING -> DESKS, CACHE RACKS & BACK CONTROLLERS! ---
+  // (i) 8 Armored Cables from OMEGA-PRIME lower ring -> All 4 Executive Command Workstations (2 per desk!)
+  DESK_POSITIONS.forEach((d, dIdx) => {
+    const deskW = officeToWorld(d.u, d.v);
+    // Dedicated floor conduit junction box underneath every desk so every wire terminates cleanly!
+    placeBox(0.46, 0.26, 0.46, d.u, 0.15, d.v, obsidianMat);
+    placeBox(0.5, 0.05, 0.5, d.u, 0.28, d.v, brushedGoldMat);
+
+    for (const lane of [-0.14, 0.14]) {
+      const ang = Math.atan2(deskW.x - serverCenter.x, deskW.z - serverCenter.z) + lane * 0.45;
+      const src = new THREE.Vector3(
+        serverCenter.x + Math.sin(ang) * 3.92,
+        1.02,
+        serverCenter.z + Math.cos(ang) * 3.92
+      );
+      const dropPt = new THREE.Vector3(
+        serverCenter.x + Math.sin(ang) * 4.55,
+        0.16,
+        serverCenter.z + Math.cos(ang) * 4.55
+      );
+      const dst = new THREE.Vector3(deskW.x + lane * 0.8, 0.18, deskW.z + lane * 0.8);
+      const mid = dropPt.clone().lerp(dst, 0.5);
+      mid.y = 0.12;
+      officeArmoredSpecs.push({
+        curve: new THREE.CatmullRomCurve3([src, dropPt, mid, dst]),
+        radius: 0.052,
+        fiberColor: dIdx % 2 === 0 ? COL_ROUTER : COL_GOLD,
+        segments: 24,
+        twistTurns: 4.5,
+        pulseSpeed: 1.15,
+        dir: 1,
+        phase: dIdx * 0.5 + lane,
+      });
+    }
+  });
+
+  // (ii) 8 Bottom-Manifold Armored Cables -> Base Entry Manifolds of ALL 4 L1 Cache Cabinets!
+  for (let c = 0; c < 4; c++) {
+    const cv = CACHE_BAY.minV + 0.7 + (c + 0.5) * ((CACHE_BAY.maxV - CACHE_BAY.minV - 1.4) / 4);
+    const dstW = officeToWorld(CACHE_BAY.minU + 2.55, cv);
+    for (const lane of [-0.18, 0.18]) {
+      const ang = Math.atan2(dstW.x - serverCenter.x, dstW.z - serverCenter.z) + lane * 0.25;
+      const src = new THREE.Vector3(
+        serverCenter.x + Math.sin(ang) * 3.92,
+        1.02,
+        serverCenter.z + Math.cos(ang) * 3.92
+      );
+      const dropPt = new THREE.Vector3(
+        serverCenter.x + Math.sin(ang) * 4.65,
+        0.16,
+        serverCenter.z + Math.cos(ang) * 4.65
+      );
+      const dst = new THREE.Vector3(dstW.x, 0.24, dstW.z + lane);
+      const mid = dropPt.clone().lerp(dst, 0.5);
+      mid.y = 0.12;
+      officeArmoredSpecs.push({
+        curve: new THREE.CatmullRomCurve3([src, dropPt, mid, dst]),
+        radius: 0.056,
+        fiberColor: COL_CACHE,
+        segments: 26,
+        twistTurns: 5.0,
+        pulseSpeed: 1.25,
+        dir: lane > 0 ? 1 : -1,
+        phase: c * 0.4 + lane,
+      });
+    }
+  }
+
+  // (iii) 4 Bottom-Manifold Armored Display Trunks -> Twin Back-Wall Media Controller Racks!
+  for (const [ri, cu] of ([-13.8, 13.8] as const).entries()) {
+    const dstW = officeToWorld(cu, OFFICE_END_V - 1.25);
+    for (const lane of [-0.22, 0.22]) {
+      const ang = Math.atan2(dstW.x - serverCenter.x, dstW.z - serverCenter.z) + lane * 0.22;
+      const src = new THREE.Vector3(
+        serverCenter.x + Math.sin(ang) * 3.92,
+        1.02,
+        serverCenter.z + Math.cos(ang) * 3.92
+      );
+      const dropPt = new THREE.Vector3(
+        serverCenter.x + Math.sin(ang) * 4.65,
+        0.16,
+        serverCenter.z + Math.cos(ang) * 4.65
+      );
+      const dst = new THREE.Vector3(dstW.x + lane, 0.32, dstW.z);
+      const mid = dropPt.clone().lerp(dst, 0.5);
+      mid.y = 0.12;
+      officeArmoredSpecs.push({
+        curve: new THREE.CatmullRomCurve3([src, dropPt, mid, dst]),
+        radius: 0.056,
+        fiberColor: COL_GOLD,
+        segments: 26,
+        twistTurns: 5.2,
+        pulseSpeed: 1.1,
+        dir: 1,
+        phase: ri * 0.7 + lane,
+      });
+    }
+  }
+
+  // --- 4E. 10 Parallel Swarm Uplink Armored Trunks (OMEGA-PRIME -> Supporting AEGIS-00 Swarm Router) ---
+  const swarmCurves: THREE.CatmullRomCurve3[] = [];
+  for (let i = 0; i < 10; i++) {
+    const uOff = (i - 4.5) * 0.26;
+    const yOff = (i % 2 === 0 ? 1 : -1) * 0.14;
+    const raw = buildSwarmUplinkConduitPoints(uOff, yOff);
+    const curve = new THREE.CatmullRomCurve3(raw.map((p) => new THREE.Vector3(p.x, p.y, p.z)));
+    swarmCurves.push(curve);
+    officeArmoredSpecs.push({
+      curve,
+      radius: i % 3 === 0 ? 0.072 : 0.056,
+      fiberColor: i % 2 === 0 ? COL_ROUTER : COL_CACHE,
+      segments: 40,
+      twistTurns: 6.5,
+      pulseSpeed: 1.05 + (i % 3) * 0.15,
+      dir: 1,
+      phase: i * 0.24,
+    });
+  }
+
+  // --- 4F. 8 Parallel Exascale DB Vault Armored Trunks (OMEGA-PRIME -> DB Vault) ---
+  const dbCurves: THREE.CatmullRomCurve3[] = [];
+  for (let i = 0; i < 8; i++) {
+    const uOff = (i - 3.5) * 0.24;
+    const yOff = (i % 2 === 0 ? 1 : -1) * 0.12;
+    const raw = buildDbVaultConduitPoints(uOff, yOff);
+    const curve = new THREE.CatmullRomCurve3(raw.map((p) => new THREE.Vector3(p.x, p.y, p.z)));
+    dbCurves.push(curve);
+    officeArmoredSpecs.push({
+      curve,
+      radius: i % 3 === 0 ? 0.068 : 0.054,
+      fiberColor: COL_DB,
+      segments: 48,
+      twistTurns: 7.5,
+      pulseSpeed: 0.9 + (i % 3) * 0.12,
+      dir: 1,
+      phase: i * 0.31,
+    });
+  }
+
+  // Build all 158 Main-Room-style Dual-Layer Armored Fiber-Optic Cables in just 2 GPU draw calls!
+  const officeArmoredCables = buildArmoredFiberCableBatch(
+    officeArmoredSpecs,
+    textures.cableBraidAlbedo,
+    0x111722
+  );
+  group.add(officeArmoredCables.group);
+
+  // --- 4E. 80 Instanced Glowing Optical Pulses Racing Along Cache, Swarm & DB Conduits ---
+  const MAX_PULSES = 80;
+  const AMBIENT_COUNT = 44;
+  const pulseInst = new THREE.InstancedMesh(
+    trackGeo(new THREE.BoxGeometry(0.16, 0.16, 0.92)),
+    trackMat(new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false })),
+    MAX_PULSES
+  );
+  pulseInst.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+  pulseInst.frustumCulled = false;
+  group.add(pulseInst);
+
+  const pulses: ActivePulse[] = [];
+  for (let i = 0; i < MAX_PULSES; i++) {
+    if (i < AMBIENT_COUNT) {
+      const kind: ConduitKind = i < 20 ? 'cache' : i < 34 ? 'swarm' : 'db';
+      const curveIdx =
+        kind === 'cache' ? i % cacheCurves.length : kind === 'swarm' ? i % swarmCurves.length : i % dbCurves.length;
+      pulses.push({
+        active: true,
+        kind,
+        curveIdx,
+        t: (i * 0.213) % 1,
+        dir: i % 2 === 0 ? 1 : -1,
+        speed: kind === 'cache' ? 0.55 + (i % 4) * 0.14 : kind === 'swarm' ? 0.34 + (i % 3) * 0.08 : 0.24 + (i % 3) * 0.06,
+        delay: 0,
+        colorHex: kind === 'cache' ? (i % 5 === 0 ? COL_GOLD : COL_CACHE) : kind === 'swarm' ? COL_ROUTER : COL_DB,
+        scaleLen: kind === 'cache' ? 0.95 : 1.35,
+      });
+    } else {
+      pulses.push({
+        active: false,
+        kind: 'cache',
+        curveIdx: 0,
+        t: 0,
+        dir: 1,
+        speed: 1,
+        delay: 0,
+        colorHex: COL_CACHE,
+        scaleLen: 1,
+      });
+    }
+  }
+
+  let nextBurstCursor = AMBIENT_COUNT;
+  const enqueuePulse = (
+    kind: ConduitKind,
+    curveIdx: number,
+    dir: 1 | -1,
+    speed: number,
+    delay: number,
+    colorHex: number,
+    scaleLen: number
+  ) => {
+    const p = pulses[nextBurstCursor];
+    nextBurstCursor = AMBIENT_COUNT + ((nextBurstCursor - AMBIENT_COUNT + 1) % (MAX_PULSES - AMBIENT_COUNT));
+    p.active = true;
+    p.kind = kind;
+    p.curveIdx = curveIdx;
+    p.t = dir === 1 ? 0 : 1;
+    p.dir = dir;
+    p.speed = speed;
+    p.delay = delay;
+    p.colorHex = colorHex;
+    p.scaleLen = scaleLen;
+  };
+
+  // ==========================================================================
+  // 5. DEDICATED L1 NVMe CACHE STORAGE VAULT (WEST WING — LUXURY INDUSTRIAL)
+  // ==========================================================================
+  const cacheW = CACHE_BAY.maxU - CACHE_BAY.minU;
+  const cacheLen = CACHE_BAY.maxV - CACHE_BAY.minV;
+  const cacheMidU = (CACHE_BAY.minU + CACHE_BAY.maxU) / 2;
+  const cacheMidV = (CACHE_BAY.minV + CACHE_BAY.maxV) / 2;
+
+  // Recessed cold-aisle grates (polygonOffset avoids any floor flicker)
+  const grateMesh = new THREE.Mesh(
+    trackGeo(new THREE.PlaneGeometry(3.2, cacheLen - 1.2)),
+    grateFloorMat
+  );
+  const gPos = officeToWorld(CACHE_AISLE_U, cacheMidV);
+  grateMesh.position.set(gPos.x, 0.032, gPos.z);
+  grateMesh.rotation.x = -Math.PI / 2;
+  grateMesh.rotation.z = -OFFICE_SIDE_ANGLE;
+  grateMesh.matrixAutoUpdate = false;
+  grateMesh.updateMatrix();
+  group.add(grateMesh);
+
+  // 4 Tall Linked 42U NVMe Cache Cabinets along the west wall
+  const cabCount = 4;
+  const cabSpanV = cacheLen - 1.4;
+  const cabDepthV = cabSpanV / cabCount - 0.24;
+  const cabH = 6.2;
+  const cabU = CACHE_BAY.minU + 1.3;
+
+  for (let c = 0; c < cabCount; c++) {
+    const cv = CACHE_BAY.minV + 0.7 + (c + 0.5) * (cabSpanV / cabCount);
+    placeBox(2.4, cabH, cabDepthV, cabU, cabH / 2 + 0.04, cv, obsidianMat, 0, true, true);
+    // High-DPI NVMe front panel facing east (+u) toward the aisle & OMEGA-PRIME
+    placeBox(0.08, cabH - 0.32, cabDepthV - 0.18, cabU + 1.22, cabH / 2 + 0.04, cv, nvmeRackFrontMat);
+    // Champagne-gold crown cap + vertical rail accents
+    placeBox(2.5, 0.12, cabDepthV + 0.08, cabU, cabH + 0.1, cv, brushedGoldMat);
+    placeBox(0.08, cabH, 0.08, cabU + 1.24, cabH / 2 + 0.04, cv - cabDepthV / 2 + 0.04, satinBrassMat);
+    placeBox(0.08, cabH, 0.08, cabU + 1.24, cabH / 2 + 0.04, cv + cabDepthV / 2 - 0.04, satinBrassMat);
+
+    // Top load-reactive RGB exhaust fan + machined brushed-gold cable-entry gland manifold on each NVMe cabinet!
+    const cabFan = createHardwareFan(0.72, 0.22, 7, 'y', c % 2 === 0 ? 1 : -1, 0.92);
+    const fanWorld = officeToWorld(cabU, cv);
+    cabFan.position.set(fanWorld.x, cabH + 0.24, fanWorld.z);
+    group.add(cabFan);
+    placeBox(0.36, 0.24, cabDepthV - 0.5, cabU + 1.0, cabH + 0.22, cv, obsidianMat);
+    placeBox(0.4, 0.06, cabDepthV - 0.46, cabU + 1.0, cabH + 0.35, cv, brushedGoldMat);
+    // Base cable-entry junction box for lower-manifold armored fibers
+    placeBox(0.32, 0.42, 0.96, cabU + 1.24, 0.24, cv, obsidianMat);
+  }
+
+  // Clickable proxy covering the entire L1 Cache Storage Array
+  const cacheProxy = new THREE.Mesh(
+    trackGeo(new THREE.BoxGeometry(2.8, cabH + 0.4, cacheLen)),
+    trackMat(new THREE.MeshBasicMaterial({ visible: false }))
+  );
+  const cacheProxyPos = officeToWorld(cabU, cacheMidV);
+  cacheProxy.position.set(cacheProxyPos.x, cabH / 2, cacheProxyPos.z);
+  cacheProxy.rotation.y = -OFFICE_SIDE_ANGLE;
+  cacheProxy.userData.entityId = 'office-cache-storage';
+  cacheProxy.name = 'proxy_office_cache_storage';
+  group.add(cacheProxy);
+  hitProxies.push(cacheProxy);
+
+  // 64 Illuminated Hot-Swap NVMe Drive Bays (InstancedMesh) + Chrome Latch Handles
+  const cacheSlots = new THREE.InstancedMesh(
+    trackGeo(new THREE.BoxGeometry(0.18, 0.24, 0.86)),
+    trackMat(new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false })),
+    CACHE_SHELF_SLOT_COUNT
+  );
+  const latchInst = new THREE.InstancedMesh(
+    trackGeo(new THREE.BoxGeometry(0.06, 0.18, 0.12)),
+    brushedGoldMat,
+    CACHE_SHELF_SLOT_COUNT
+  );
+  const slotFilled = new Uint8Array(CACHE_SHELF_SLOT_COUNT);
+  const slotGlow = new Float32Array(CACHE_SHELF_SLOT_COUNT);
+  const slotFlashHex = new Uint32Array(CACHE_SHELF_SLOT_COUNT);
+  const EMPTY_SLOT_COL = new THREE.Color(0x162436);
+  let slotColorsDirty = true;
+
+  const slotRot = new THREE.Quaternion().setFromAxisAngle(_up, -OFFICE_SIDE_ANGLE);
+  for (let i = 0; i < CACHE_SHELF_SLOT_COUNT; i++) {
+    const s = CACHE_SHELF_SLOTS[i];
+    const w = officeToWorld(cabU + 1.32, s.z);
+    _pos.set(w.x, s.y, w.z);
+    cacheSlots.setMatrixAt(i, _m4.compose(_pos, slotRot, _scale.set(1, 1, 1)));
+    cacheSlots.setColorAt(i, EMPTY_SLOT_COL);
+
+    const wl = officeToWorld(cabU + 1.4, s.z - 0.34);
+    _pos.set(wl.x, s.y, wl.z);
+    latchInst.setMatrixAt(i, _m4.compose(_pos, slotRot, _scale.set(1, 1, 1)));
+  }
+  cacheSlots.instanceMatrix.needsUpdate = true;
+  if (cacheSlots.instanceColor) cacheSlots.instanceColor.needsUpdate = true;
+  latchInst.instanceMatrix.needsUpdate = true;
+  group.add(cacheSlots, latchInst);
+
+  // Frameless Tempered Glass Partition + Brushed Champagne-Gold Framing & Doorway Handles
+  const glassH = 6.2;
+  const glassPanels: Array<[number, number]> = [
+    [CACHE_BAY.minV, CACHE_DOOR_V - 2.0],
+    [CACHE_DOOR_V + 2.0, CACHE_BAY.maxV],
+  ];
+  for (const [v0, v1] of glassPanels) {
+    const len = v1 - v0;
+    const vm = (v0 + v1) / 2;
+    const gMesh = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.07, glassH - 0.24, len - 0.12)), glassMat);
+    const wp = officeToWorld(CACHE_BAY.maxU, vm);
+    gMesh.position.set(wp.x, glassH / 2 + 0.04, wp.z);
+    gMesh.rotation.y = -OFFICE_SIDE_ANGLE;
+    gMesh.renderOrder = 2;
+    gMesh.matrixAutoUpdate = false;
+    gMesh.updateMatrix();
+    group.add(gMesh);
+
+    // Top & bottom champagne-gold glass tracks + end mullions
+    placeBox(0.16, 0.14, len, CACHE_BAY.maxU, 0.09, vm, brushedGoldMat);
+    placeBox(0.16, 0.18, len, CACHE_BAY.maxU, glassH + 0.04, vm, obsidianMat);
+    placeBox(0.18, glassH, 0.16, CACHE_BAY.maxU, glassH / 2 + 0.04, v0, obsidianMat);
+    placeBox(0.18, glassH, 0.16, CACHE_BAY.maxU, glassH / 2 + 0.04, v1, obsidianMat);
+  }
+  // North & South end glass returns + header lintel over the Cache Vault doorway
+  for (const vEnd of [CACHE_BAY.minV, CACHE_BAY.maxV]) {
+    const gEnd = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(cacheW, glassH - 0.24, 0.07)), glassMat);
+    const wp = officeToWorld(cacheMidU, vEnd);
+    gEnd.position.set(wp.x, glassH / 2 + 0.04, wp.z);
+    gEnd.rotation.y = -OFFICE_SIDE_ANGLE;
+    gEnd.renderOrder = 2;
+    gEnd.matrixAutoUpdate = false;
+    gEnd.updateMatrix();
+    group.add(gEnd);
+    placeBox(cacheW, 0.18, 0.16, cacheMidU, glassH + 0.04, vEnd, obsidianMat);
+  }
+  placeBox(0.28, 0.44, cacheLen + 0.2, CACHE_BAY.maxU, glassH + 0.3, cacheMidV, obsidianMat);
+  placeBox(0.32, 0.08, cacheLen + 0.24, CACHE_BAY.maxU, glassH + 0.08, cacheMidV, brushedGoldMat);
+
+  // Live L1 Cache Telemetry Header Display mounted directly over the Cache Vault doorway
+  const cacheHeaderCanvas = document.createElement('canvas');
+  cacheHeaderCanvas.width = 768;
+  cacheHeaderCanvas.height = 192;
+  const cacheHeaderCtx = cacheHeaderCanvas.getContext('2d')!;
+  canvases.push({ canvas: cacheHeaderCanvas, ctx: cacheHeaderCtx });
+  const cacheHeaderTex = trackTex(new THREE.CanvasTexture(cacheHeaderCanvas));
+  cacheHeaderTex.colorSpace = THREE.SRGBColorSpace;
+  cacheHeaderTex.anisotropy = maxAniso;
+  cacheHeaderTex.generateMipmaps = false;
+  cacheHeaderTex.minFilter = THREE.LinearFilter;
+
+  const cacheHeaderMesh = new THREE.Mesh(
+    trackGeo(new THREE.PlaneGeometry(5.6, 1.4)),
+    trackMat(new THREE.MeshBasicMaterial({ map: cacheHeaderTex, toneMapped: false }))
+  );
+  const chPos = officeToWorld(CACHE_BAY.maxU + 0.19, CACHE_DOOR_V);
+  cacheHeaderMesh.position.set(chPos.x, glassH + 0.42, chPos.z);
+  cacheHeaderMesh.rotation.y = -OFFICE_SIDE_ANGLE + Math.PI / 2;
+  cacheHeaderMesh.name = 'office_cache_header_screen';
+  cacheHeaderMesh.userData.screenTarget = 'main-office';
+  cacheHeaderMesh.userData.entityId = 'office-cache-storage';
+  cacheHeaderMesh.matrixAutoUpdate = false;
+  cacheHeaderMesh.updateMatrix();
+  group.add(cacheHeaderMesh);
+  hitProxies.push(cacheHeaderMesh);
+  screenPickables.push(cacheHeaderMesh);
+
+  let lastLookupLabel = 'AWAITING REQUEST STREAM';
+  let lastLookupAccent = '#22d3ee';
+
+  const triggerLookupPulse = (recordId: string, result: LookupResult<OfficeRecord>) => {
+    const slotIdx = hashSlotIndex(recordId);
+    const laneA = slotIdx % cacheCurves.length;
+    const laneB = (slotIdx + 5) % cacheCurves.length;
+    const swarmLane = slotIdx % swarmCurves.length;
+    const dbLane = slotIdx % dbCurves.length;
+
+    if (result.status === 'HIT') {
+      lastLookupLabel = `L1 CACHE HIT · ${recordId}`;
+      lastLookupAccent = '#34d399';
+      enqueuePulse('cache', laneA, 1, 2.4, 0, COL_CACHE, 1.05);
+      enqueuePulse('cache', laneB, -1, 2.6, 0.25, COL_HIT, 1.35);
+      enqueuePulse('swarm', swarmLane, 1, 0.78, 0.55, COL_HIT, 1.35);
+      slotGlow[slotIdx] = 1.0;
+      slotFlashHex[slotIdx] = COL_HIT;
+      slotColorsDirty = true;
+    } else if (result.status === 'MISS_DB_HIT') {
+      lastLookupLabel = `DB VAULT -> CACHE · ${recordId}`;
+      lastLookupAccent = '#f59e0b';
+      enqueuePulse('cache', laneA, 1, 2.5, 0, COL_FALLBACK, 0.95);
+      enqueuePulse('db', dbLane, 1, 0.65, 0.2, COL_FALLBACK, 1.45);
+      enqueuePulse('db', (dbLane + 1) % dbCurves.length, -1, 0.66, 1.65, COL_DB, 1.5);
+      enqueuePulse('cache', laneB, 1, 2.2, 3.1, COL_CACHE, 1.35);
+      slotFilled[slotIdx] = 1;
+      slotGlow[slotIdx] = 1.0;
+      slotFlashHex[slotIdx] = COL_FALLBACK;
+      slotColorsDirty = true;
+    } else {
+      lastLookupLabel = `NOT FOUND · ${recordId}`;
+      lastLookupAccent = '#f87171';
+      enqueuePulse('cache', laneA, 1, 2.6, 0, COL_FALLBACK, 0.9);
+      enqueuePulse('db', dbLane, 1, 0.68, 0.2, COL_NOTFOUND, 1.25);
+      enqueuePulse('db', dbLane, -1, 0.7, 1.55, COL_NOTFOUND, 1.25);
+    }
+    screensDirty = true;
+  };
+
+  // ==========================================================================
+  // 6. 4 EXECUTIVE COMMAND WORKSTATIONS + LIVE DATA ON ALL 8 DESK MONITORS
+  //    + 4 PROPERLY SEATED ENGINEERS (EXACT WORLD-SPACE ALIGNMENT)
+  // ==========================================================================
+  interface DeskMonitorHandle {
+    role: string;
+    stationIdx: number;
+    leftCtx: CanvasRenderingContext2D;
+    leftTex: THREE.CanvasTexture;
+    rightCtx: CanvasRenderingContext2D;
+    rightTex: THREE.CanvasTexture;
+  }
+  const deskMonitors: DeskMonitorHandle[] = [];
+
+  const deskPadMat = trackMat(
+    new THREE.MeshStandardMaterial({ color: 0x0f1520, roughness: 0.9, metalness: 0.05 })
+  );
+  const kbGlowMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: 0x38bdf8,
+      emissive: 0x38bdf8,
+      emissiveIntensity: 1.35,
+      roughness: 0.24,
+    })
+  );
+
+  const createDeskMonitorTexture = (): {
+    ctx: CanvasRenderingContext2D;
+    tex: THREE.CanvasTexture;
+  } => {
+    const canvas = document.createElement('canvas');
+    canvas.width = 512;
+    canvas.height = 288;
+    const ctx = canvas.getContext('2d')!;
+    ctx.fillStyle = '#070d18';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    canvases.push({ canvas, ctx });
+
+    const tex = trackTex(new THREE.CanvasTexture(canvas));
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.anisotropy = maxAniso;
+    tex.generateMipmaps = false;
+    tex.minFilter = THREE.LinearFilter;
+    tex.magFilter = THREE.LinearFilter;
+    return { ctx, tex };
+  };
+
+  const buildErgonomicWorkstation = (d: (typeof DESK_POSITIONS)[number], stationIdx: number) => {
+    const deskW = officeToWorld(d.u, d.v);
+    const seatW = officeToWorld(d.seatU, d.seatV);
+    const seatToDeskYaw = Math.atan2(deskW.x - seatW.x, deskW.z - seatW.z);
+    const seatDist = Math.hypot(deskW.x - seatW.x, deskW.z - seatW.z);
+
+    const station = new THREE.Group();
+    station.name = `office_workstation_${d.id}`;
+    station.position.set(deskW.x, 0.024, deskW.z);
+    station.rotation.y = seatToDeskYaw;
+    group.add(station);
+
+    const wDesk = DESK_HALF_U * 2;
+    const dDesk = DESK_HALF_V * 2;
+    const deskY = 1.56;
+
+    // Beveled executive walnut desktop with brushed champagne-gold front trim
+    const top = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(wDesk, 0.1, dDesk)), woodMat);
+    top.position.y = deskY;
+    top.castShadow = !isSoftwareGl;
+    top.receiveShadow = true;
+    station.add(top);
+
+    const goldEdge = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(wDesk + 0.02, 0.035, 0.03)),
+      brushedGoldMat
+    );
+    goldEdge.position.set(0, deskY + 0.02, -dDesk * 0.5);
+    station.add(goldEdge);
+
+    const underStrip = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(wDesk - 0.36, 0.032, 0.045)),
+      deskGlowMat
+    );
+    underStrip.position.set(0, deskY - 0.07, -dDesk * 0.44);
+    station.add(underStrip);
+
+    // Matte-obsidian C-frame legs + modesty panel
+    for (const sx of [-1, 1]) {
+      const lx = sx * (DESK_HALF_U - 0.16);
+      const col = new THREE.Mesh(
+        trackGeo(new THREE.BoxGeometry(0.11, deskY - 0.06, 0.16)),
+        obsidianMat
+      );
+      col.position.set(lx, (deskY - 0.06) / 2, 0.24);
+      station.add(col);
+
+      const foot = new THREE.Mesh(
+        trackGeo(new THREE.BoxGeometry(0.14, 0.07, dDesk - 0.18)),
+        obsidianMat
+      );
+      foot.position.set(lx, 0.035, 0);
+      station.add(foot);
+    }
+    const modesty = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(wDesk - 0.34, 0.64, 0.055)),
+      obsidianMat
+    );
+    modesty.position.set(0, deskY - 0.42, dDesk * 0.44);
+    station.add(modesty);
+
+    // Desk mat + backlit mechanical keyboard + mouse + espresso cup
+    const deskPad = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(1.66, 0.015, 0.64)), deskPadMat);
+    deskPad.position.set(-0.08, deskY + 0.058, -0.34);
+    station.add(deskPad);
+
+    const kb = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.84, 0.032, 0.28)), obsidianMat);
+    kb.position.set(-0.18, deskY + 0.076, -0.36);
+    station.add(kb);
+
+    const kbGlow = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(0.76, 0.2)), kbGlowMat);
+    kbGlow.rotation.x = -Math.PI / 2;
+    kbGlow.position.set(-0.18, deskY + 0.096, -0.36);
+    station.add(kbGlow);
+
+    const mouse = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.11, 0.04, 0.18)), titaniumMat);
+    mouse.position.set(0.46, deskY + 0.078, -0.34);
+    station.add(mouse);
+
+    const mug = new THREE.Mesh(
+      trackGeo(new THREE.CylinderGeometry(0.068, 0.058, 0.16, 12)),
+      brushedGoldMat
+    );
+    mug.position.set(-1.18, deskY + 0.13, -0.26);
+    station.add(mug);
+
+    // Compact workstation tower tucked under right side
+    const pcTower = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.36, 0.78, 0.72)), obsidianMat);
+    pcTower.position.set(DESK_HALF_U - 0.42, 0.44, 0.18);
+    station.add(pcTower);
+    const pcStrip = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(0.035, 0.62, 0.035)),
+      coreCyanGlowMat
+    );
+    pcStrip.position.set(DESK_HALF_U - 0.58, 0.46, -0.18);
+    station.add(pcStrip);
+
+    // Dual slim angled monitors WITH LIVE DATA CANVAS TEXTURES (zero blank screens!)
+    const leftScreen = createDeskMonitorTexture();
+    const rightScreen = createDeskMonitorTexture();
+    deskMonitors.push({
+      role: d.role,
+      stationIdx,
+      leftCtx: leftScreen.ctx,
+      leftTex: leftScreen.tex,
+      rightCtx: rightScreen.ctx,
+      rightTex: rightScreen.tex,
+    });
+
+    const monConfigs = [
+      { mx: -0.68, rotY: 0.16, tex: leftScreen.tex },
+      { mx: 0.68, rotY: -0.16, tex: rightScreen.tex },
+    ];
+    for (const mc of monConfigs) {
+      const stand = new THREE.Mesh(
+        trackGeo(new THREE.CylinderGeometry(0.034, 0.046, 0.5, 10)),
+        titaniumMat
+      );
+      stand.position.set(mc.mx * 0.88, deskY + 0.29, 0.48);
+      station.add(stand);
+
+      const monGroup = new THREE.Group();
+      monGroup.position.set(mc.mx, deskY + 0.66, 0.36);
+      monGroup.rotation.y = mc.rotY;
+
+      const shell = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(1.26, 0.74, 0.05)), obsidianMat);
+      monGroup.add(shell);
+
+      const chin = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(1.26, 0.025, 0.055)), brushedGoldMat);
+      chin.position.y = -0.36;
+      monGroup.add(chin);
+
+      const screenFace = new THREE.Mesh(
+        trackGeo(new THREE.PlaneGeometry(1.18, 0.66)),
+        trackMat(new THREE.MeshBasicMaterial({ map: mc.tex, toneMapped: false }))
+      );
+      screenFace.rotation.y = Math.PI; // Faces -Z directly toward seated engineer!
+      screenFace.position.z = -0.029;
+      screenFace.userData.screenTarget = 'main-office';
+      screenFace.userData.entityId = MAIN_SERVER_CORE.id;
+      monGroup.add(screenFace);
+      screenPickables.push(screenFace);
+
+      station.add(monGroup);
+    }
+
+    // Sculpted ergonomic executive chair at EXACT seat position (0, 0, -seatDist) facing +Z!
+    const chair = new THREE.Group();
+    chair.position.set(0, 0, -seatDist);
+    station.add(chair);
+
+    const piston = new THREE.Mesh(
+      trackGeo(new THREE.CylinderGeometry(0.055, 0.068, 0.82, 12)),
+      brushedGoldMat
+    );
+    piston.position.y = 0.48;
+    chair.add(piston);
+
+    for (let s = 0; s < 5; s++) {
+      const a = (s / 5) * Math.PI * 2;
+      const spoke = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.085, 0.055, 0.52)), obsidianMat);
+      spoke.position.set(Math.sin(a) * 0.24, 0.08, Math.cos(a) * 0.24);
+      spoke.rotation.y = a;
+      chair.add(spoke);
+    }
+
+    const seatPad = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.98, 0.13, 0.94)), chairFabricMat);
+    seatPad.position.set(0, 0.94, 0);
+    seatPad.castShadow = !isSoftwareGl;
+    chair.add(seatPad);
+
+    const backRest = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.9, 1.18, 0.12)), chairFabricMat);
+    backRest.position.set(0, 1.62, -0.44);
+    backRest.rotation.x = -0.08;
+    backRest.castShadow = !isSoftwareGl;
+    chair.add(backRest);
+
+    const headRest = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.56, 0.24, 0.1)), obsidianMat);
+    headRest.position.set(0, 2.34, -0.5);
+    chair.add(headRest);
+
+    for (const ax of [-0.52, 0.52]) {
+      const arm = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.075, 0.065, 0.56)), obsidianMat);
+      arm.position.set(ax, 1.34, -0.04);
+      chair.add(arm);
+    }
+
+    return { seatW, seatToDeskYaw };
+  };
+
+  const seatBindings = DESK_POSITIONS.map((d, i) => buildErgonomicWorkstation(d, i));
+
+  // Spawn 4 studio-sculpted seated engineers aligned 1:1 with their chairs & live monitors
+  const { createHumanActorSlot, attachPlyTechnicianToSlot } = createPlyTechnicianKit(
+    trackGeo,
+    trackMat,
+    textures.contactShadow,
+    isSoftwareGl
+  );
+  const dummyHumanGeo = trackGeo(new THREE.BufferGeometry());
+
+  interface SeatedEngineer {
+    parts: ArticulatedHumanParts;
+    phase: number;
+  }
+  const seated: SeatedEngineer[] = seatBindings.map(({ seatW, seatToDeskYaw }, i) => {
+    const parts = createHumanActorSlot();
+    parts.root.position.set(seatW.x, 0.024, seatW.z);
+    parts.root.rotation.y = seatToDeskYaw;
+    attachPlyTechnicianToSlot(parts, dummyHumanGeo, {
+      gender: i % 2 === 0 ? 'female' : 'male',
+      variantIdx: i + 1,
+      withHiVisVest: false,
+      withTools: false,
+      isSeated: true,
+      seatHeight: 1.0,
+    });
+    group.add(parts.root);
+    return { parts, phase: i * 1.37 };
+  });
+
+  // ==========================================================================
+  // 7. MANY HUGE CINEMA MEGA-SCREENS (BACK WALL + CURVED EAST MASTER WALL
+  //    + WEST OVER-CACHE MEGA-SCREEN + SOUTH PORTAL MEZZANINE BANNER)
   // ==========================================================================
   interface ScreenHandle {
     kind: (typeof VIDEO_WALL)[number]['kind'];
@@ -573,18 +2657,14 @@ export function buildMainOffice(
     tex: THREE.CanvasTexture;
   }
   const screens: ScreenHandle[] = [];
-  const hitProxies: THREE.Mesh[] = [];
 
-  const bezelMat = trackMat(
-    new THREE.MeshStandardMaterial({ color: 0x15181d, roughness: 0.44, metalness: 0.5 })
-  );
-
+  // 7A. 6 Giant Back-Wall Cinema Panels (VIDEO_WALL) with obsidian & gold bezels
   for (const cfg of VIDEO_WALL) {
     const canvas = document.createElement('canvas');
-    canvas.width = 512;
-    canvas.height = Math.round((512 * cfg.height) / cfg.width);
+    canvas.width = cfg.width > 8 ? 1024 : 512;
+    canvas.height = Math.round((canvas.width * cfg.height) / cfg.width);
     const ctx = canvas.getContext('2d')!;
-    ctx.fillStyle = '#0b1220';
+    ctx.fillStyle = '#070d18';
     ctx.fillRect(0, 0, canvas.width, canvas.height);
     canvases.push({ canvas, ctx });
 
@@ -595,204 +2675,326 @@ export function buildMainOffice(
     tex.minFilter = THREE.LinearFilter;
     tex.magFilter = THREE.LinearFilter;
 
-    const scrMat = trackMat(
-      new THREE.MeshBasicMaterial({ map: tex, toneMapped: false })
+    const scr = new THREE.Mesh(
+      trackGeo(new THREE.PlaneGeometry(cfg.width, cfg.height)),
+      trackMat(new THREE.MeshBasicMaterial({ map: tex, toneMapped: false }))
     );
-    const scrGeo = trackGeo(new THREE.PlaneGeometry(cfg.width, cfg.height));
-    const scr = new THREE.Mesh(scrGeo, scrMat);
-    const w = officeToWorld(cfg.u, VIDEO_WALL_V);
+    const w = officeToWorld(cfg.u, VIDEO_WALL_V - 0.04);
     scr.position.set(w.x, cfg.y, w.z);
     scr.rotation.y = -OFFICE_SIDE_ANGLE + Math.PI;
     scr.matrixAutoUpdate = false;
     scr.updateMatrix();
     scr.name = `office_screen_${cfg.id}`;
+    scr.userData.screenTarget = 'main-office';
+    scr.userData.entityId = MAIN_SERVER_CORE.id;
     group.add(scr);
     hitProxies.push(scr);
+    screenPickables.push(scr);
 
-    // Bezel behind each panel.
-    const bz = new THREE.Mesh(
-      trackGeo(new THREE.BoxGeometry(cfg.width + 0.16, cfg.height + 0.16, 0.1)),
-      bezelMat
-    );
-    const wb = officeToWorld(cfg.u, VIDEO_WALL_V + 0.07);
-    bz.position.set(wb.x, cfg.y, wb.z);
-    bz.rotation.y = -OFFICE_SIDE_ANGLE + Math.PI;
-    bz.matrixAutoUpdate = false;
-    bz.updateMatrix();
-    group.add(bz);
+    // Luxury obsidian bezel + champagne-gold crown & sill trim
+    placeBox(cfg.width + 0.24, cfg.height + 0.24, 0.14, cfg.u, cfg.y, VIDEO_WALL_V + 0.06, obsidianMat);
+    placeBox(cfg.width + 0.28, 0.07, 0.18, cfg.u, cfg.y + cfg.height / 2 + 0.13, VIDEO_WALL_V + 0.04, brushedGoldMat);
+    placeBox(cfg.width + 0.28, 0.07, 0.18, cfg.u, cfg.y - cfg.height / 2 - 0.13, VIDEO_WALL_V + 0.04, brushedGoldMat);
 
     screens.push({ kind: cfg.kind, ctx, tex });
   }
 
-  /** Signage above the video wall and over the cache bay. */
-  const makeSign = (text: string, color: string, u: number, v: number, y: number, width: number) => {
+  // Helper to build a large framed wall mega-screen facing inward
+  const createCinemaMegaScreen = (
+    name: string,
+    u: number,
+    v: number,
+    y: number,
+    width: number,
+    height: number,
+    localYaw: number,
+    canvasW: number,
+    canvasH: number,
+    curvedRadius = 0
+  ): { ctx: CanvasRenderingContext2D; tex: THREE.CanvasTexture } => {
     const canvas = document.createElement('canvas');
-    canvas.width = 512;
-    canvas.height = 128;
+    canvas.width = canvasW;
+    canvas.height = canvasH;
     const ctx = canvas.getContext('2d')!;
-    ctx.fillStyle = '#0b1220';
-    ctx.fillRect(0, 0, 512, 128);
-    ctx.font = '600 58px "IBM Plex Sans", system-ui, sans-serif';
-    ctx.fillStyle = color;
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.letterSpacing = '8px';
-    ctx.fillText(text, 256, 68);
+    ctx.fillStyle = '#060c16';
+    ctx.fillRect(0, 0, canvasW, canvasH);
     canvases.push({ canvas, ctx });
+
     const tex = trackTex(new THREE.CanvasTexture(canvas));
     tex.colorSpace = THREE.SRGBColorSpace;
     tex.anisotropy = maxAniso;
-    const mesh = new THREE.Mesh(
-      trackGeo(new THREE.PlaneGeometry(width, width / 4)),
-      trackMat(new THREE.MeshBasicMaterial({ map: tex, toneMapped: false, transparent: true }))
-    );
-    const w = officeToWorld(u, v);
-    mesh.position.set(w.x, y, w.z);
-    mesh.rotation.y = -OFFICE_SIDE_ANGLE + Math.PI;
-    mesh.matrixAutoUpdate = false;
-    mesh.updateMatrix();
-    group.add(mesh);
-  };
-  makeSign('MAIN OFFICE', '#e2e8f0', 0, VIDEO_WALL_V, 6.5, 8.4);
-  makeSign('CACHE LAYER', '#22d3ee', CACHE_BAY.maxU - 2.6, CACHE_BAY.maxV - 0.3, 5.9, 5.6);
+    tex.generateMipmaps = false;
+    tex.minFilter = THREE.LinearFilter;
+    tex.magFilter = THREE.LinearFilter;
 
-  // Wayfinding floor stripes: cyan to the cache bay, violet to the portal (TO DB VAULT).
-  const stripeMat = (hex: number) =>
-    trackMat(
-      new THREE.MeshBasicMaterial({ color: hex, transparent: true, opacity: 0.5, toneMapped: false })
-    );
-  const addStripe = (fromU: number, fromV: number, toU: number, toV: number, hex: number) => {
+    const screenGroup = new THREE.Group();
+    const wp = officeToWorld(u, v);
+    screenGroup.position.set(wp.x, y, wp.z);
+    screenGroup.rotation.y = -OFFICE_SIDE_ANGLE + localYaw;
+    group.add(screenGroup);
+
+    let scrMesh: THREE.Mesh;
+    if (curvedRadius > 0) {
+      const arcAngle = width / curvedRadius;
+      const geo = trackGeo(
+        new THREE.CylinderGeometry(
+          curvedRadius,
+          curvedRadius,
+          height,
+          40,
+          1,
+          true,
+          Math.PI - arcAngle / 2,
+          arcAngle
+        )
+      );
+      // Flip X scale inside-out so the concave inner side renders cleanly toward the room!
+      geo.scale(-1, 1, 1);
+      scrMesh = new THREE.Mesh(
+        geo,
+        trackMat(new THREE.MeshBasicMaterial({ map: tex, toneMapped: false, side: THREE.FrontSide }))
+      );
+      scrMesh.position.z = curvedRadius - 0.35;
+      screenGroup.add(scrMesh);
+
+      // Curved obsidian housing + top & bottom champagne-gold arch rails
+      const backGeo = trackGeo(
+        new THREE.CylinderGeometry(
+          curvedRadius + 0.14,
+          curvedRadius + 0.14,
+          height + 0.32,
+          40,
+          1,
+          true,
+          Math.PI - arcAngle / 2 - 0.015,
+          arcAngle + 0.03
+        )
+      );
+      const backMesh = new THREE.Mesh(backGeo, obsidianMat);
+      backMesh.position.z = curvedRadius - 0.35;
+      screenGroup.add(backMesh);
+
+      for (const ty of [-height / 2 - 0.14, height / 2 + 0.14]) {
+        const railGeo = trackGeo(
+          new THREE.CylinderGeometry(
+            curvedRadius - 0.04,
+            curvedRadius - 0.04,
+            0.12,
+            40,
+            1,
+            true,
+            Math.PI - arcAngle / 2 - 0.01,
+            arcAngle + 0.02
+          )
+        );
+        railGeo.scale(-1, 1, 1);
+        const rail = new THREE.Mesh(railGeo, brushedGoldMat);
+        rail.position.set(0, ty, curvedRadius - 0.35);
+        screenGroup.add(rail);
+      }
+    } else {
+      const housing = new THREE.Mesh(
+        trackGeo(new THREE.BoxGeometry(width + 0.34, height + 0.34, 0.2)),
+        obsidianMat
+      );
+      housing.position.z = -0.14;
+      screenGroup.add(housing);
+
+      const topGold = new THREE.Mesh(
+        trackGeo(new THREE.BoxGeometry(width + 0.4, 0.1, 0.26)),
+        brushedGoldMat
+      );
+      topGold.position.set(0, height / 2 + 0.18, -0.1);
+      const botGold = new THREE.Mesh(
+        trackGeo(new THREE.BoxGeometry(width + 0.4, 0.1, 0.26)),
+        brushedGoldMat
+      );
+      botGold.position.set(0, -height / 2 - 0.18, -0.1);
+      screenGroup.add(topGold, botGold);
+
+      scrMesh = new THREE.Mesh(
+        trackGeo(new THREE.PlaneGeometry(width, height)),
+        trackMat(new THREE.MeshBasicMaterial({ map: tex, toneMapped: false }))
+      );
+      scrMesh.position.z = 0.01;
+      screenGroup.add(scrMesh);
+    }
+
+    scrMesh.name = name;
+    scrMesh.userData.screenTarget = 'main-office';
+    scrMesh.userData.entityId = MAIN_SERVER_CORE.id;
+    hitProxies.push(scrMesh);
+    screenPickables.push(scrMesh);
+
+    return { ctx, tex };
+  };
+
+  // 7B. GIANT CURVED EAST-WALL MASTER LIVE API REQUEST WALL (18.4m x 6.2m, facing West into the room!)
+  const eastMasterWall = createCinemaMegaScreen(
+    'office_mega_east_live_api',
+    OFFICE_HALF_W - 0.85,
+    18.8,
+    7.8,
+    18.4,
+    6.2,
+    -Math.PI / 2,
+    1536,
+    544,
+    36
+  );
+
+  // 7C. GIANT WEST-WALL OVER-CACHE TOPOLOGY & HEATMAP MEGA-SCREEN (16.8m x 4.5m, above Cache Vault!)
+  const westTopologyWall = createCinemaMegaScreen(
+    'office_mega_west_topology',
+    CACHE_BAY.maxU + 0.08,
+    17.5,
+    10.45,
+    16.8,
+    4.5,
+    Math.PI / 2,
+    1280,
+    360,
+    0
+  );
+
+  // 7D. GRAND SOUTH PORTAL MEZZANINE GLOBAL LIVE STATUS MEGA-SCREEN (13.8m x 3.8m, facing +v into room!)
+  const southBannerWall = createCinemaMegaScreen(
+    'office_mega_south_banner',
+    0.2,
+    1.65,
+    11.1,
+    13.8,
+    3.8,
+    0,
+    1280,
+    360,
+    0
+  );
+
+  // Architectural sovereign crest sign above the back center bay
+  const crestCanvas = document.createElement('canvas');
+  crestCanvas.width = 1024;
+  crestCanvas.height = 160;
+  const crestCtx = crestCanvas.getContext('2d')!;
+  crestCtx.fillStyle = '#090e19';
+  crestCtx.fillRect(0, 0, 1024, 160);
+  crestCtx.fillStyle = '#d6b06b';
+  crestCtx.fillRect(0, 0, 1024, 6);
+  crestCtx.fillRect(0, 154, 1024, 6);
+  crestCtx.font = '700 46px "IBM Plex Sans", system-ui, sans-serif';
+  crestCtx.fillStyle = '#f8e6be';
+  crestCtx.textAlign = 'center';
+  crestCtx.textBaseline = 'middle';
+  crestCtx.fillText('OMEGA-PRIME · SOVEREIGN KEY MASTER', 512, 66);
+  crestCtx.font = '600 22px "IBM Plex Mono", monospace';
+  crestCtx.fillStyle = '#38bdf8';
+  crestCtx.fillText('EXECUTIVE REQUEST ORCHESTRATION HALL  ·  L1 NVMe CACHE  ·  SWARM DISPATCH', 512, 118);
+  canvases.push({ canvas: crestCanvas, ctx: crestCtx });
+  const crestTex = trackTex(new THREE.CanvasTexture(crestCanvas));
+  crestTex.colorSpace = THREE.SRGBColorSpace;
+  crestTex.anisotropy = maxAniso;
+  const crestMesh = new THREE.Mesh(
+    trackGeo(new THREE.PlaneGeometry(13.2, 2.05)),
+    trackMat(new THREE.MeshBasicMaterial({ map: crestTex, toneMapped: false }))
+  );
+  const crestPos = officeToWorld(0.4, VIDEO_WALL_V - 0.08);
+  crestMesh.position.set(crestPos.x, 12.6, crestPos.z);
+  crestMesh.rotation.y = -OFFICE_SIDE_ANGLE + Math.PI;
+  crestMesh.matrixAutoUpdate = false;
+  crestMesh.updateMatrix();
+  group.add(crestMesh);
+
+  // Subtle glowing floor guide paths (polygonOffset prevents Z-fighting)
+  const addFloorInlay = (fromU: number, fromV: number, toU: number, toV: number, hex: number) => {
     const len = Math.hypot(toU - fromU, toV - fromV);
-    const g = trackGeo(new THREE.PlaneGeometry(0.34, len));
-    const mesh = new THREE.Mesh(g, stripeMat(hex));
-    const midU = (fromU + toU) / 2;
-    const midV = (fromV + toV) / 2;
-    const w = officeToWorld(midU, midV);
-    mesh.position.set(w.x, 0.02, w.z);
+    const mat = trackMat(
+      new THREE.MeshBasicMaterial({
+        color: hex,
+        transparent: true,
+        opacity: 0.44,
+        toneMapped: false,
+        polygonOffset: true,
+        polygonOffsetFactor: -2,
+        polygonOffsetUnits: -2,
+      })
+    );
+    const mesh = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(0.22, len)), mat);
+    const w = officeToWorld((fromU + toU) / 2, (fromV + toV) / 2);
+    mesh.position.set(w.x, 0.036, w.z);
     mesh.rotation.x = -Math.PI / 2;
     mesh.rotation.z = -OFFICE_SIDE_ANGLE - Math.atan2(toU - fromU, toV - fromV);
     mesh.matrixAutoUpdate = false;
     mesh.updateMatrix();
     group.add(mesh);
   };
-  addStripe(2.4, 1.6, 2.4, CACHE_DOOR_V, COL_CACHE);
-  addStripe(2.4, CACHE_DOOR_V, CACHE_AISLE_U + 0.6, CACHE_DOOR_V, COL_CACHE);
-  addStripe(2.4, 1.6, 0, 0.4, COL_DB);
+  addFloorInlay(0.4, 1.4, 0.4, MAIN_SERVER_CORE.v - 4.7, COL_ROUTER);
+  addFloorInlay(MAIN_SERVER_CORE.u - 4.7, MAIN_SERVER_CORE.v, CACHE_BAY.maxU + 0.2, MAIN_SERVER_CORE.v, COL_CACHE);
 
   // ==========================================================================
-  // 6. PEOPLE — seated clerks at the desks + a pool of walkers
-  // ==========================================================================
-  const { createHumanActorSlot, prepareSkinnedPlyBase, attachPlyTechnicianToSlot } =
-    createPlyTechnicianKit(trackGeo, trackMat, textures.contactShadow, isSoftwareGl);
-
-  interface SeatedClerk {
-    parts: ArticulatedHumanParts;
-    phase: number;
-  }
-  const seated: SeatedClerk[] = [];
-  /** 8 of the 12 desks are staffed, plus the 3 east stations. */
-  const staffedDesks = [0, 1, 2, 4, 5, 6, 8, 9].map((i) => DESK_POSITIONS[i]);
-  for (let i = 0; i < staffedDesks.length; i++) {
-    const d = staffedDesks[i];
-    const parts = createHumanActorSlot();
-    const w = officeToWorld(d.seatU, d.seatV);
-    parts.root.position.set(w.x, 0, w.z);
-    parts.root.rotation.y = -OFFICE_SIDE_ANGLE + d.yaw;
-    group.add(parts.root);
-    seated.push({ parts, phase: i * 0.83 });
-  }
-  for (const [i, d] of [ARCHIVIST_DESK, ROUTER_OPERATOR_DESK, SUPERVISOR_DESK].entries()) {
-    const parts = createHumanActorSlot();
-    const w = officeToWorld(d.u - 1.5, d.v);
-    parts.root.position.set(w.x, 0, w.z);
-    parts.root.rotation.y = -OFFICE_SIDE_ANGLE + d.yaw;
-    group.add(parts.root);
-    seated.push({ parts, phase: 4.1 + i * 0.7 });
-  }
-
-  // Folder carried by each walker, recoloured per errand outcome.
-  const folderGeo = trackGeo(new THREE.BoxGeometry(0.62, 0.82, 0.12));
-
-  const walkers: Walker[] = [];
-  const makeWalker = (kind: WalkerKind, idx: number): Walker => {
-    const parts = createHumanActorSlot();
-    parts.root.visible = false;
-    group.add(parts.root);
-    const folderMat = trackMat(
-      new THREE.MeshStandardMaterial({ color: COL_FALLBACK, roughness: 0.6, metalness: 0.08 })
-    );
-    const folder = new THREE.Mesh(folderGeo, folderMat);
-    folder.position.set(0.42, 2.1, 0.28);
-    folder.visible = false;
-    parts.root.add(folder);
-    return {
-      kind,
-      parts,
-      busy: false,
-      taskId: null,
-      path: [],
-      legIdx: 0,
-      speed: kind === 'runner' ? RUNNER_SPEED : CLERK_SPEED,
-      walkCycle: 0,
-      dwell: 0,
-      dwellAt: -1,
-      phase: idx * 1.37,
-      folder,
-      marker: null,
-    };
-  };
-  // 2 cache clerks + 4 vault runners, matching the planner's default pool.
-  for (let i = 0; i < 2; i++) walkers.push(makeWalker('clerk', i));
-  for (let i = 0; i < 4; i++) walkers.push(makeWalker('runner', i));
-
-  /** Tasks that arrived before the PLY body geometry finished loading. */
-  const pendingTasks: Array<{ task: CourierTask; route: Vec3Tuple[]; onArrive?: () => void }> = [];
-  let plyReady = false;
-  let disposed = false;
-
-  loadSharedSloydHumanRaw()
-    .then((raw) => {
-      if (disposed) return;
-      const base = prepareSkinnedPlyBase(raw);
-      seated.forEach((s, i) => {
-        attachPlyTechnicianToSlot(s.parts, base, {
-          gender: i % 3 === 0 ? 'female' : 'male',
-          variantIdx: i % 4,
-          withHiVisVest: false,
-          withTools: false,
-          isSeated: true,
-        });
-      });
-      walkers.forEach((wk, i) => {
-        attachPlyTechnicianToSlot(wk.parts, base, {
-          gender: i % 2 === 0 ? 'male' : 'female',
-          variantIdx: (i + 1) % 4,
-          withHiVisVest: wk.kind === 'runner',
-          withTools: false,
-          isSeated: false,
-        });
-      });
-      plyReady = true;
-      // Flush anything that was dispatched while the body was still loading.
-      while (pendingTasks.length > 0) {
-        const p = pendingTasks.shift()!;
-        spawnTask(p.task, p.route, p.onArrive);
-      }
-    })
-    .catch(() => {
-      // Office still works without bodies; the walkers simply stay hidden.
-      plyReady = false;
-    });
-
-  // ==========================================================================
-  // 7. SCREEN RENDERING — only on snapshot change, throttled to 4 Hz
+  // 8. LIVE DUMMY API REQUEST STREAM ENGINE (READY FOR REAL API SWAP)
   // ==========================================================================
   let snapshot: OfficeSnapshot | null = null;
   let routerSummary: RouterSummary | null = null;
-  let screensDirty = false;
+  let screensDirty = true;
   let screenTimer = 0;
   let lastSnapshotKey = '';
 
+  const liveRequests: LiveApiRequestEntry[] = [];
+  const rpsHistory: number[] = Array.from({ length: 48 }, (_, i) => 1180 + Math.round(Math.sin(i * 0.35) * 260));
+  let dummySeq = 48100;
+  let dummyReqTimer = 0;
+  let dummyRps = 1340;
+  let dummySeed = 13379;
+  const dummyRand = () => {
+    dummySeed = (dummySeed * 1664525 + 1013904223) >>> 0;
+    return dummySeed / 4294967296;
+  };
+
+  const pushDummyRequest = () => {
+    dummySeq++;
+    const ep = DUMMY_ENDPOINTS[Math.floor(dummyRand() * DUMMY_ENDPOINTS.length)];
+    const r = dummyRand();
+    const route: LiveApiRequestEntry['route'] =
+      ep.cacheable && r < 0.62 ? 'L1 CACHE' : r < 0.88 ? 'SWARM' : 'DB->CACHE';
+    const nodeNum = 1 + Math.floor(dummyRand() * Math.max(1, routerSummary?.totalNodes ?? 8));
+    const status = r > 0.985 ? 404 : ep.method === 'POST' ? 201 : route === 'L1 CACHE' && r < 0.14 ? 304 : 200;
+    const latencyMs =
+      route === 'L1 CACHE'
+        ? +(0.8 + dummyRand() * 2.4).toFixed(1)
+        : route === 'SWARM'
+          ? +(4.5 + dummyRand() * 14.5).toFixed(1)
+          : +(13.0 + dummyRand() * 22.0).toFixed(1);
+    const now = new Date();
+    const pad2 = (n: number) => String(n).padStart(2, '0');
+    const timeStr = `${pad2(now.getHours())}:${pad2(now.getMinutes())}:${pad2(now.getSeconds())}`;
+
+    liveRequests.unshift({
+      seq: dummySeq,
+      reqId: `REQ-${dummySeq.toString(16).toUpperCase().slice(-5)}`,
+      timeStr,
+      method: ep.method,
+      endpoint: ep.path,
+      status,
+      route,
+      targetNode: route === 'L1 CACHE' ? `NVMe-S${(dummySeq % 64).toString().padStart(2, '0')}` : route === 'SWARM' ? `AEGIS->N${nodeNum.toString().padStart(2, '0')}` : 'DB-VAULT',
+      latencyMs,
+      payloadKb: +(1.2 + dummyRand() * 38.4).toFixed(1),
+      region: DUMMY_REGIONS[dummySeq % DUMMY_REGIONS.length],
+    });
+    if (liveRequests.length > 24) liveRequests.pop();
+
+    const loadBoost = routerSummary ? routerSummary.coreLoad * 12 : 420;
+    dummyRps = Math.max(480, Math.round(920 + loadBoost + (dummyRand() - 0.48) * 320));
+    rpsHistory.push(dummyRps);
+    if (rpsHistory.length > 48) rpsHistory.shift();
+  };
+
+  // Seed initial 16 dummy live requests so every screen & desk monitor is rich on frame 1!
+  for (let i = 0; i < 16; i++) pushDummyRequest();
+
+  // ==========================================================================
+  // 9. HIGH-DPI CANVAS TELEMETRY RENDERERS (THROTTLED TO 4 HZ)
+  // ==========================================================================
   const drawKpi = (
     ctx: CanvasRenderingContext2D,
     label: string,
@@ -801,89 +3003,637 @@ export function buildMainOffice(
     accent: string
   ) => {
     const { width: W, height: H } = ctx.canvas;
-    ctx.fillStyle = '#0b1220';
+    ctx.fillStyle = '#070d18';
     ctx.fillRect(0, 0, W, H);
     ctx.fillStyle = accent;
-    ctx.fillRect(0, 0, W, 5);
-    ctx.font = '600 20px "IBM Plex Mono", monospace';
+    ctx.fillRect(0, 0, W, 6);
+    ctx.fillStyle = 'rgba(214, 176, 107, 0.22)';
+    ctx.fillRect(0, H - 3, W, 3);
+    ctx.font = '600 22px "IBM Plex Mono", monospace';
     ctx.fillStyle = '#94a3b8';
     ctx.textAlign = 'left';
     ctx.textBaseline = 'top';
-    ctx.fillText(label.toUpperCase(), 18, 22);
-    ctx.font = '700 74px "IBM Plex Mono", monospace';
+    ctx.fillText(label.toUpperCase(), 20, 24);
+    ctx.font = '700 76px "IBM Plex Mono", monospace';
     ctx.fillStyle = accent;
-    ctx.fillText(value, 18, 58);
-    ctx.font = '400 20px "IBM Plex Mono", monospace';
-    ctx.fillStyle = '#64748b';
-    ctx.fillText(sub, 18, H - 36);
+    ctx.fillText(value, 20, 66);
+    ctx.font = '500 20px "IBM Plex Mono", monospace';
+    ctx.fillStyle = '#cbd5e1';
+    ctx.fillText(sub, 20, H - 44);
+  };
+
+  const drawCacheHeaderScreen = () => {
+    const W = cacheHeaderCanvas.width;
+    const H = cacheHeaderCanvas.height;
+    const ctx = cacheHeaderCtx;
+    ctx.fillStyle = '#070d18';
+    ctx.fillRect(0, 0, W, H);
+    ctx.fillStyle = '#22d3ee';
+    ctx.fillRect(0, 0, W, 6);
+    ctx.fillStyle = '#d6b06b';
+    ctx.fillRect(0, H - 4, W, 4);
+
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'top';
+    ctx.font = '700 30px "IBM Plex Mono", monospace';
+    ctx.fillStyle = '#22d3ee';
+    ctx.fillText('L1 NVMe CACHE STORAGE ARRAY', 22, 18);
+
+    const cs = snapshot?.cacheStats;
+    ctx.font = '600 20px "IBM Plex Mono", monospace';
+    ctx.fillStyle = '#e2e8f0';
+    ctx.fillText(
+      cs
+        ? `HIT ${cs.hitRatePct.toFixed(1)}%   SLOTS ${cs.entries}/${cs.capacity}   EVICT ${cs.evictions}   BUS 24x400G`
+        : '64-BAY NVMe FLASH BANK · 24x400G DIRECT CATENARY BUS ACTIVE',
+      22,
+      62
+    );
+
+    const cols = 32;
+    const rows = 2;
+    const cellW = 20;
+    const cellH = 26;
+    for (let r = 0; r < rows; r++) {
+      for (let c = 0; c < cols; c++) {
+        const idx = r * cols + c;
+        const filled = slotFilled[idx] === 1;
+        const glowing = slotGlow[idx] > 0.1;
+        ctx.fillStyle = glowing ? '#34d399' : filled ? '#22d3ee' : '#1b273b';
+        ctx.fillRect(22 + c * (cellW + 2.5), 108 + r * (cellH + 8), cellW, cellH);
+      }
+    }
+    cacheHeaderTex.needsUpdate = true;
+  };
+
+  const drawHeroServerScreen = () => {
+    const W = heroCanvas.width;
+    const H = heroCanvas.height;
+    const ctx = heroCtx;
+    ctx.fillStyle = '#070d18';
+    ctx.fillRect(0, 0, W, H);
+    ctx.fillStyle = '#d6b06b';
+    ctx.fillRect(0, 0, W, 7);
+
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'top';
+    ctx.font = '700 30px "IBM Plex Mono", monospace';
+    ctx.fillStyle = '#f8e6be';
+    ctx.fillText('OMEGA-PRIME · KEY MASTER SERVER', 24, 22);
+
+    ctx.font = '500 18px "IBM Plex Mono", monospace';
+    ctx.fillStyle = '#38bdf8';
+    ctx.fillText('PRIMARY DISPATCH -> AEGIS-00 SWARM  ·  L1 NVMe CACHE  ·  DB VAULT', 24, 62);
+
+    const cs = snapshot?.cacheStats;
+    const ds = snapshot?.dbStats;
+    const tiles = [
+      { title: 'LIVE RPS', val: `${dummyRps}`, col: '#38bdf8' },
+      { title: 'L1 CACHE HIT', val: cs ? `${cs.hitRatePct.toFixed(1)}%` : '94.2%', col: '#34d399' },
+      { title: 'SWARM NODES', val: routerSummary ? `${routerSummary.onlineNodes}/${routerSummary.totalNodes}` : '8/8', col: '#d6b06b' },
+      { title: 'DB FALLBACKS', val: ds ? `${ds.reads}` : '14', col: '#a78bfa' },
+    ];
+    tiles.forEach((t, idx) => {
+      const tx = 24 + idx * 182;
+      ctx.fillStyle = 'rgba(255,255,255,0.045)';
+      ctx.fillRect(tx, 102, 170, 106);
+      ctx.fillStyle = t.col;
+      ctx.fillRect(tx, 102, 170, 4);
+      ctx.font = '600 15px "IBM Plex Mono", monospace';
+      ctx.fillStyle = '#94a3b8';
+      ctx.fillText(t.title, tx + 12, 118);
+      ctx.font = '700 34px "IBM Plex Mono", monospace';
+      ctx.fillStyle = t.col;
+      ctx.fillText(t.val, tx + 12, 154);
+    });
+
+    // Live request ticker directly on OMEGA-PRIME's hull screens
+    ctx.fillStyle = 'rgba(255,255,255,0.035)';
+    ctx.fillRect(24, 226, W - 48, 228);
+    ctx.fillStyle = lastLookupAccent;
+    ctx.fillRect(24, 226, 5, 228);
+
+    ctx.font = '600 16px "IBM Plex Mono", monospace';
+    ctx.fillStyle = '#d6b06b';
+    ctx.fillText(`LIVE DISPATCH FEED  ·  ${lastLookupLabel}`, 42, 238);
+
+    for (let i = 0; i < 6 && i < liveRequests.length; i++) {
+      const req = liveRequests[i];
+      const ry = 272 + i * 29;
+      ctx.font = '600 17px "IBM Plex Mono", monospace';
+      ctx.fillStyle = req.route === 'L1 CACHE' ? '#34d399' : req.route === 'SWARM' ? '#38bdf8' : '#f59e0b';
+      ctx.fillText(req.method.padEnd(5), 42, ry);
+      ctx.fillStyle = '#e2e8f0';
+      ctx.fillText(req.endpoint.slice(0, 29), 112, ry);
+      ctx.fillStyle = req.route === 'L1 CACHE' ? '#22d3ee' : req.route === 'SWARM' ? '#d6b06b' : '#a78bfa';
+      ctx.fillText(req.targetNode, 466, ry);
+      ctx.fillStyle = '#94a3b8';
+      ctx.fillText(`${req.latencyMs.toFixed(1)}ms`, 640, ry);
+    }
+
+    heroTex.needsUpdate = true;
+  };
+
+  // GIANT CURVED EAST-WALL MASTER LIVE API REQUEST FIREHOSE (1536 x 544)
+  const drawEastMasterWall = () => {
+    const ctx = eastMasterWall.ctx;
+    const W = ctx.canvas.width;
+    const H = ctx.canvas.height;
+    ctx.fillStyle = '#050a14';
+    ctx.fillRect(0, 0, W, H);
+
+    // Luxury top gold & cyan header bar
+    ctx.fillStyle = '#d6b06b';
+    ctx.fillRect(0, 0, W, 7);
+    ctx.fillStyle = 'rgba(214, 176, 107, 0.08)';
+    ctx.fillRect(0, 7, W, 74);
+
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'top';
+    ctx.font = '700 32px "IBM Plex Sans", system-ui, sans-serif';
+    ctx.fillStyle = '#f8e6be';
+    ctx.fillText('LIVE INCOMING API REQUEST STREAM · OMEGA-PRIME MASTER INGRESS', 28, 22);
+
+    // Status pill indicating dummy stream ready for live API hook
+    ctx.fillStyle = 'rgba(34, 211, 238, 0.16)';
+    ctx.fillRect(W - 446, 20, 418, 42);
+    ctx.strokeStyle = '#22d3ee';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(W - 446, 20, 418, 42);
+    ctx.font = '600 18px "IBM Plex Mono", monospace';
+    ctx.fillStyle = '#22d3ee';
+    ctx.fillText('● DUMMY STREAM ACTIVE · API READY', W - 428, 31);
+
+    // Left 68%: High-density Live API Request Firehose Table
+    const tableW = 1040;
+    ctx.fillStyle = 'rgba(255,255,255,0.04)';
+    ctx.fillRect(24, 96, tableW, 38);
+    ctx.font = '600 16px "IBM Plex Mono", monospace';
+    ctx.fillStyle = '#94a3b8';
+    ctx.fillText('TIME', 36, 106);
+    ctx.fillText('REQ ID', 142, 106);
+    ctx.fillText('METHOD', 268, 106);
+    ctx.fillText('ENDPOINT', 362, 106);
+    ctx.fillText('CODE', 686, 106);
+    ctx.fillText('ROUTE TARGET', 762, 106);
+    ctx.fillText('LATENCY', 944, 106);
+
+    for (let i = 0; i < 11 && i < liveRequests.length; i++) {
+      const req = liveRequests[i];
+      const ry = 142 + i * 35;
+      if (i % 2 === 0) {
+        ctx.fillStyle = i === 0 ? 'rgba(34, 211, 238, 0.10)' : 'rgba(255,255,255,0.02)';
+        ctx.fillRect(24, ry - 4, tableW, 33);
+      }
+      ctx.font = '500 18px "IBM Plex Mono", monospace';
+      ctx.fillStyle = '#64748b';
+      ctx.fillText(req.timeStr, 36, ry + 2);
+      ctx.fillStyle = '#cbd5e1';
+      ctx.fillText(req.reqId, 142, ry + 2);
+
+      ctx.fillStyle =
+        req.method === 'GET' ? '#38bdf8' : req.method === 'POST' ? '#34d399' : '#f59e0b';
+      ctx.fillText(req.method, 268, ry + 2);
+
+      ctx.fillStyle = '#f1f5f9';
+      ctx.fillText(req.endpoint, 362, ry + 2);
+
+      ctx.fillStyle = req.status >= 400 ? '#f87171' : '#34d399';
+      ctx.fillText(String(req.status), 686, ry + 2);
+
+      ctx.fillStyle =
+        req.route === 'L1 CACHE' ? '#22d3ee' : req.route === 'SWARM' ? '#d6b06b' : '#a78bfa';
+      ctx.fillText(req.targetNode, 762, ry + 2);
+
+      ctx.fillStyle = req.latencyMs < 5 ? '#34d399' : req.latencyMs < 18 ? '#38bdf8' : '#f59e0b';
+      ctx.fillText(`${req.latencyMs.toFixed(1)} ms`, 944, ry + 2);
+    }
+
+    // Right 30%: Live RPS Sparkline & Dispatch Breakdown Panel
+    const rx = 1090;
+    const rw = W - rx - 24;
+    ctx.fillStyle = 'rgba(255,255,255,0.035)';
+    ctx.fillRect(rx, 96, rw, 424);
+    ctx.fillStyle = '#38bdf8';
+    ctx.fillRect(rx, 96, rw, 4);
+
+    ctx.font = '600 18px "IBM Plex Mono", monospace';
+    ctx.fillStyle = '#94a3b8';
+    ctx.fillText('INGRESS THROUGHPUT (REQ/S)', rx + 20, 114);
+    ctx.font = '700 62px "IBM Plex Mono", monospace';
+    ctx.fillStyle = '#38bdf8';
+    ctx.fillText(`${dummyRps.toLocaleString()}`, rx + 20, 144);
+
+    // Live Area Waveform Chart
+    const gx = rx + 20;
+    const gy = 230;
+    const gw = rw - 40;
+    const gh = 136;
+    ctx.fillStyle = '#09111f';
+    ctx.fillRect(gx, gy, gw, gh);
+    ctx.strokeStyle = 'rgba(148,163,184,0.14)';
+    ctx.lineWidth = 1;
+    for (let l = 1; l < 4; l++) {
+      ctx.beginPath();
+      ctx.moveTo(gx, gy + (gh * l) / 4);
+      ctx.lineTo(gx + gw, gy + (gh * l) / 4);
+      ctx.stroke();
+    }
+    ctx.beginPath();
+    for (let i = 0; i < rpsHistory.length; i++) {
+      const px = gx + (i / (rpsHistory.length - 1)) * gw;
+      const norm = THREE.MathUtils.clamp((rpsHistory[i] - 400) / 2200, 0.05, 0.96);
+      const py = gy + gh - norm * gh;
+      if (i === 0) ctx.moveTo(px, py);
+      else ctx.lineTo(px, py);
+    }
+    ctx.strokeStyle = '#22d3ee';
+    ctx.lineWidth = 3;
+    ctx.stroke();
+    ctx.lineTo(gx + gw, gy + gh);
+    ctx.lineTo(gx, gy + gh);
+    ctx.closePath();
+    ctx.fillStyle = 'rgba(34, 211, 238, 0.16)';
+    ctx.fill();
+
+    // Dispatch mix bars
+    const cs = snapshot?.cacheStats;
+    const hitPct = cs ? cs.hitRatePct : 64.5;
+    const swarmPct = Math.max(12, Math.min(48, 100 - hitPct - 11));
+    const dbPct = Math.max(4, 100 - hitPct - swarmPct);
+    const bars = [
+      { label: `L1 NVMe CACHE (${hitPct.toFixed(0)}%)`, pct: hitPct / 100, col: '#22d3ee' },
+      { label: `AEGIS SWARM (${swarmPct.toFixed(0)}%)`, pct: swarmPct / 100, col: '#d6b06b' },
+      { label: `DB VAULT FALLBACK (${dbPct.toFixed(0)}%)`, pct: dbPct / 100, col: '#a78bfa' },
+    ];
+    bars.forEach((b, idx) => {
+      const by = 384 + idx * 42;
+      ctx.font = '600 15px "IBM Plex Mono", monospace';
+      ctx.fillStyle = '#cbd5e1';
+      ctx.fillText(b.label, gx, by);
+      ctx.fillStyle = '#142033';
+      ctx.fillRect(gx, by + 20, gw, 12);
+      ctx.fillStyle = b.col;
+      ctx.fillRect(gx, by + 20, Math.max(8, gw * b.pct), 12);
+    });
+
+    eastMasterWall.tex.needsUpdate = true;
+  };
+
+  // GIANT WEST-WALL OVER-CACHE ARCHITECTURE TOPOLOGY & 64-BAY NVMe HEATMAP (1280 x 360)
+  const drawWestTopologyWall = () => {
+    const ctx = westTopologyWall.ctx;
+    const W = ctx.canvas.width;
+    const H = ctx.canvas.height;
+    ctx.fillStyle = '#060c17';
+    ctx.fillRect(0, 0, W, H);
+    ctx.fillStyle = '#22d3ee';
+    ctx.fillRect(0, 0, W, 6);
+
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'top';
+    ctx.font = '700 26px "IBM Plex Sans", system-ui, sans-serif';
+    ctx.fillStyle = '#f8e6be';
+    ctx.fillText('OMEGA-PRIME ROUTING FABRIC  ·  L1 NVMe CACHE HEATMAP & SWARM FANOUT', 24, 18);
+
+    // Live Topology Flow Blocks
+    const drawNodeBox = (x: number, y: number, w: number, h: number, title: string, sub: string, col: string) => {
+      ctx.fillStyle = 'rgba(255,255,255,0.04)';
+      ctx.fillRect(x, y, w, h);
+      ctx.strokeStyle = col;
+      ctx.lineWidth = 3;
+      ctx.strokeRect(x, y, w, h);
+      ctx.font = '700 20px "IBM Plex Mono", monospace';
+      ctx.fillStyle = col;
+      ctx.fillText(title, x + 14, y + 14);
+      ctx.font = '500 16px "IBM Plex Mono", monospace';
+      ctx.fillStyle = '#cbd5e1';
+      ctx.fillText(sub, x + 14, y + 46);
+    };
+
+    drawNodeBox(28, 128, 224, 92, 'API INGRESS', `${dummyRps} REQ/S LIVE`, '#38bdf8');
+    drawNodeBox(314, 108, 266, 132, 'OMEGA-PRIME', 'KEY MASTER CORE\n64 CEIL + 24 CACHE', '#d6b06b');
+    drawNodeBox(648, 72, 236, 78, 'L1 NVMe CACHE', '24x400G CATENARY BUS', '#22d3ee');
+    drawNodeBox(648, 162, 236, 78, 'AEGIS-00 SWARM', `${routerSummary?.onlineNodes ?? 8}/${routerSummary?.totalNodes ?? 8} WORKER NODES`, '#34d399');
+    drawNodeBox(648, 252, 236, 78, 'DB VAULT', `${snapshot?.dbStats.reads ?? 0} FALLBACK READS`, '#a78bfa');
+
+    // Connecting lines
+    ctx.strokeStyle = '#d6b06b';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(252, 174);
+    ctx.lineTo(314, 174);
+    ctx.moveTo(580, 140);
+    ctx.lineTo(648, 110);
+    ctx.moveTo(580, 174);
+    ctx.lineTo(648, 200);
+    ctx.moveTo(580, 212);
+    ctx.lineTo(648, 290);
+    ctx.stroke();
+
+    // Right side: 64-Bay Live NVMe Cache Matrix Heatmap
+    const hx = 924;
+    ctx.font = '600 17px "IBM Plex Mono", monospace';
+    ctx.fillStyle = '#22d3ee';
+    ctx.fillText('64-BAY NVMe FLASH OCCUPANCY', hx, 74);
+    for (let r = 0; r < 8; r++) {
+      for (let c = 0; c < 8; c++) {
+        const idx = r * 8 + c;
+        const filled = slotFilled[idx] === 1;
+        const glowing = slotGlow[idx] > 0.1;
+        ctx.fillStyle = glowing ? '#34d399' : filled ? '#22d3ee' : (idx + dummySeq) % 19 === 0 ? '#1d4ed8' : '#142033';
+        ctx.fillRect(hx + c * 40, 106 + r * 28, 34, 22);
+      }
+    }
+
+    westTopologyWall.tex.needsUpdate = true;
+  };
+
+  // GRAND SOUTH PORTAL MEZZANINE GLOBAL STATUS BANNER (1280 x 360)
+  const drawSouthBannerWall = () => {
+    const ctx = southBannerWall.ctx;
+    const W = ctx.canvas.width;
+    const H = ctx.canvas.height;
+    ctx.fillStyle = '#060c16';
+    ctx.fillRect(0, 0, W, H);
+    ctx.fillStyle = '#d6b06b';
+    ctx.fillRect(0, 0, W, 7);
+    ctx.fillRect(0, H - 5, W, 5);
+
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'top';
+    ctx.font = '700 28px "IBM Plex Sans", system-ui, sans-serif';
+    ctx.fillStyle = '#f8e6be';
+    ctx.fillText('AETHER MESH · SOVEREIGN GLOBAL REQUEST TELEMETRY', 28, 22);
+
+    const kpis = [
+      { label: 'GLOBAL INGRESS', val: `${dummyRps} RPS`, sub: 'OMEGA-PRIME MASTER', col: '#38bdf8' },
+      { label: 'L1 CACHE HIT', val: `${(snapshot?.cacheStats.hitRatePct ?? 92.4).toFixed(1)}%`, sub: '64-BAY NVMe ARRAY', col: '#22d3ee' },
+      { label: 'SWARM CLUSTER', val: `${routerSummary?.onlineNodes ?? 8}/${routerSummary?.totalNodes ?? 8}`, sub: `LOAD ${routerSummary?.coreLoad ?? 38}%`, col: '#34d399' },
+      { label: 'P95 LATENCY', val: `${(liveRequests[0]?.latencyMs ?? 3.4).toFixed(1)} ms`, sub: 'LIVE STREAM SLA', col: '#d6b06b' },
+    ];
+    kpis.forEach((k, idx) => {
+      const kx = 28 + idx * 308;
+      ctx.fillStyle = 'rgba(255,255,255,0.04)';
+      ctx.fillRect(kx, 76, 290, 154);
+      ctx.fillStyle = k.col;
+      ctx.fillRect(kx, 76, 290, 4);
+      ctx.font = '600 17px "IBM Plex Mono", monospace';
+      ctx.fillStyle = '#94a3b8';
+      ctx.fillText(k.label, kx + 16, 94);
+      ctx.font = '700 46px "IBM Plex Mono", monospace';
+      ctx.fillStyle = k.col;
+      ctx.fillText(k.val, kx + 16, 128);
+      ctx.font = '500 16px "IBM Plex Mono", monospace';
+      ctx.fillStyle = '#cbd5e1';
+      ctx.fillText(k.sub, kx + 16, 192);
+    });
+
+    // Bottom live scrolling API request ticker strip
+    ctx.fillStyle = 'rgba(34, 211, 238, 0.08)';
+    ctx.fillRect(28, 254, W - 56, 78);
+    ctx.fillStyle = '#22d3ee';
+    ctx.fillRect(28, 254, 6, 78);
+    const r0 = liveRequests[0];
+    const r1 = liveRequests[1];
+    ctx.font = '600 20px "IBM Plex Mono", monospace';
+    ctx.fillStyle = '#34d399';
+    if (r0) {
+      ctx.fillText(
+        `LATEST  ${r0.timeStr}  ${r0.reqId}  ${r0.method.padEnd(5)} ${r0.endpoint.padEnd(28)} -> ${r0.targetNode.padEnd(11)} ${r0.status}  ${r0.latencyMs}ms`,
+        48,
+        266
+      );
+    }
+    ctx.fillStyle = '#94a3b8';
+    if (r1) {
+      ctx.fillText(
+        `PREV    ${r1.timeStr}  ${r1.reqId}  ${r1.method.padEnd(5)} ${r1.endpoint.padEnd(28)} -> ${r1.targetNode.padEnd(11)} ${r1.status}  ${r1.latencyMs}ms`,
+        48,
+        298
+      );
+    }
+
+    southBannerWall.tex.needsUpdate = true;
+  };
+
+  // ALL 8 EXECUTIVE DESK MONITORS — CRISP LIVE REQUEST DATA & WAVEFORMS (ZERO BLANK SCREENS!)
+  const drawDeskMonitors = () => {
+    for (const dm of deskMonitors) {
+      // LEFT MONITOR: Live Request Stream Terminal customized to operator's role
+      const lCtx = dm.leftCtx;
+      const W = lCtx.canvas.width;
+      const H = lCtx.canvas.height;
+      lCtx.fillStyle = '#060c17';
+      lCtx.fillRect(0, 0, W, H);
+      lCtx.fillStyle = dm.stationIdx % 2 === 0 ? '#22d3ee' : '#d6b06b';
+      lCtx.fillRect(0, 0, W, 5);
+      lCtx.textAlign = 'left';
+      lCtx.textBaseline = 'top';
+
+      lCtx.font = '700 18px "IBM Plex Mono", monospace';
+      lCtx.fillStyle = '#f8e6be';
+      lCtx.fillText(`STATION 0${dm.stationIdx + 1} · ${dm.role.toUpperCase()}`, 14, 14);
+      lCtx.font = '500 13px "IBM Plex Mono", monospace';
+      lCtx.fillStyle = '#34d399';
+      lCtx.fillText('● LIVE FEED', W - 104, 16);
+
+      for (let i = 0; i < 8; i++) {
+        const req = liveRequests[(i + dm.stationIdx) % liveRequests.length];
+        if (!req) continue;
+        const ry = 48 + i * 28;
+        lCtx.fillStyle = i === 0 ? 'rgba(34,211,238,0.12)' : 'rgba(255,255,255,0.02)';
+        lCtx.fillRect(10, ry - 2, W - 20, 24);
+        lCtx.font = '600 14px "IBM Plex Mono", monospace';
+        lCtx.fillStyle = req.method === 'GET' ? '#38bdf8' : '#34d399';
+        lCtx.fillText(req.method.padEnd(4), 16, ry + 2);
+        lCtx.fillStyle = '#e2e8f0';
+        lCtx.fillText(req.endpoint.slice(0, 24), 68, ry + 2);
+        lCtx.fillStyle = req.route === 'L1 CACHE' ? '#22d3ee' : req.route === 'SWARM' ? '#d6b06b' : '#a78bfa';
+        lCtx.fillText(req.targetNode.slice(0, 9), 300, ry + 2);
+        lCtx.fillStyle = '#94a3b8';
+        lCtx.fillText(`${req.latencyMs.toFixed(1)}ms`, 432, ry + 2);
+      }
+      dm.leftTex.needsUpdate = true;
+
+      // RIGHT MONITOR: Live Throughput Sparkline + Cache / Swarm Metrics
+      const rCtx = dm.rightCtx;
+      rCtx.fillStyle = '#060c17';
+      rCtx.fillRect(0, 0, W, H);
+      rCtx.fillStyle = '#38bdf8';
+      rCtx.fillRect(0, 0, W, 5);
+      rCtx.textAlign = 'left';
+      rCtx.textBaseline = 'top';
+
+      rCtx.font = '700 17px "IBM Plex Mono", monospace';
+      rCtx.fillStyle = '#38bdf8';
+      rCtx.fillText('OMEGA-PRIME TELEMETRY', 14, 14);
+
+      const cs = snapshot?.cacheStats;
+      rCtx.font = '700 32px "IBM Plex Mono", monospace';
+      rCtx.fillStyle = '#f8e6be';
+      rCtx.fillText(`${dummyRps} RPS`, 14, 42);
+      rCtx.font = '600 16px "IBM Plex Mono", monospace';
+      rCtx.fillStyle = '#34d399';
+      rCtx.fillText(`CACHE ${(cs?.hitRatePct ?? 92.4).toFixed(1)}%`, 254, 48);
+      rCtx.fillStyle = '#d6b06b';
+      rCtx.fillText(`LOAD ${routerSummary?.coreLoad ?? 38}%`, 254, 72);
+
+      // Live waveform graph
+      const gx = 14;
+      const gy = 104;
+      const gw = W - 28;
+      const gh = 112;
+      rCtx.fillStyle = '#0b1424';
+      rCtx.fillRect(gx, gy, gw, gh);
+      rCtx.beginPath();
+      for (let i = 0; i < rpsHistory.length; i++) {
+        const px = gx + (i / (rpsHistory.length - 1)) * gw;
+        const norm = THREE.MathUtils.clamp((rpsHistory[i] - 400) / 2200, 0.08, 0.94);
+        const py = gy + gh - norm * gh;
+        if (i === 0) rCtx.moveTo(px, py);
+        else rCtx.lineTo(px, py);
+      }
+      rCtx.strokeStyle = dm.stationIdx % 2 === 0 ? '#22d3ee' : '#d6b06b';
+      rCtx.lineWidth = 2.5;
+      rCtx.stroke();
+
+      // Bottom status bar
+      rCtx.font = '600 14px "IBM Plex Mono", monospace';
+      rCtx.fillStyle = '#94a3b8';
+      rCtx.fillText(
+        `SWARM ${routerSummary?.onlineNodes ?? 8}/${routerSummary?.totalNodes ?? 8} ONLINE  ·  DB READS ${snapshot?.dbStats.reads ?? 0}  ·  STATUS OK`,
+        14,
+        H - 36
+      );
+      dm.rightTex.needsUpdate = true;
+    }
   };
 
   const drawScreens = () => {
-    if (!snapshot) return;
-    const cs = snapshot.cacheStats;
-    const ds = snapshot.dbStats;
+    drawHeroServerScreen();
+    drawCacheHeaderScreen();
+    drawEastMasterWall();
+    drawWestTopologyWall();
+    drawSouthBannerWall();
+    drawDeskMonitors();
+
+    const cs = snapshot?.cacheStats;
+    const ds = snapshot?.dbStats;
     for (const s of screens) {
       const ctx = s.ctx;
       const { width: W, height: H } = ctx.canvas;
       switch (s.kind) {
         case 'cache-hit-rate':
-          drawKpi(ctx, 'Cache hit rate', `${cs.hitRatePct.toFixed(1)}%`, `${cs.hits} hits / ${cs.misses} misses`, '#22d3ee');
+          drawKpi(
+            ctx,
+            'L1 Cache Hit Rate',
+            cs ? `${cs.hitRatePct.toFixed(1)}%` : '94.2%',
+            cs ? `${cs.hits} hits / ${cs.misses} misses` : '24x400G direct catenary bus',
+            '#22d3ee'
+          );
           break;
         case 'cache-entries':
-          drawKpi(ctx, 'Shelf occupancy', `${cs.entries}/${cs.capacity}`, `${cs.evictions} evicted · ${cs.expirations} expired`, '#22d3ee');
+          drawKpi(
+            ctx,
+            'L1 NVMe Array',
+            cs ? `${cs.entries}/${cs.capacity}` : '48/64',
+            cs ? `${cs.evictions} evicted · ${cs.expirations} expired` : '64 hot-swap NVMe bays active',
+            '#d6b06b'
+          );
           break;
         case 'db-reads':
-          drawKpi(ctx, 'Vault reads', `${ds.reads}`, `${ds.found} found · ${ds.notFound} empty`, '#a78bfa');
+          drawKpi(
+            ctx,
+            'DB Vault Reads',
+            ds ? `${ds.reads}` : '14',
+            ds ? `${ds.found} found · ${ds.notFound} empty` : 'Exascale Vault optical trunk',
+            '#a78bfa'
+          );
           break;
         case 'not-found':
-          drawKpi(ctx, 'Not found', `${snapshot.notFoundCount}`, 'records missing everywhere', snapshot.notFoundCount > 0 ? '#f87171' : '#64748b');
+          drawKpi(
+            ctx,
+            'Live Ingress RPS',
+            `${dummyRps}`,
+            `NOT FOUND: ${snapshot?.notFoundCount ?? 0} · SLA 99.98%`,
+            '#34d399'
+          );
           break;
         case 'activity': {
-          ctx.fillStyle = '#0b1220';
+          ctx.fillStyle = '#060c17';
           ctx.fillRect(0, 0, W, H);
-          ctx.fillStyle = '#334155';
-          ctx.fillRect(0, 0, W, 4);
-          ctx.font = '600 19px "IBM Plex Mono", monospace';
-          ctx.fillStyle = '#94a3b8';
+          ctx.fillStyle = '#22d3ee';
+          ctx.fillRect(0, 0, W, 6);
+          ctx.font = '700 28px "IBM Plex Mono", monospace';
+          ctx.fillStyle = '#f8e6be';
           ctx.textAlign = 'left';
           ctx.textBaseline = 'top';
-          ctx.fillText('LOOKUP ACTIVITY', 16, 14);
-          const rows = snapshot.activity.slice(0, 7);
-          rows.forEach((a, i) => {
-            const y = 48 + i * 24;
-            ctx.font = '400 17px "IBM Plex Mono", monospace';
-            ctx.fillStyle =
-              a.result === 'HIT' ? '#34d399' : a.result === 'MISS_DB_HIT' ? '#f59e0b' : '#f87171';
-            const tag = a.result === 'HIT' ? 'HIT ' : a.result === 'MISS_DB_HIT' ? 'DB  ' : 'MISS';
-            ctx.fillText(`${tag} ${a.recordId}`, 16, y);
-            ctx.fillStyle = '#475569';
-            ctx.fillText(a.staffId, W - 150, y);
-          });
+          ctx.fillText('OMEGA-PRIME · LIVE REQUEST DISPATCH LOG', 24, 18);
+
+          for (let i = 0; i < 9 && i < liveRequests.length; i++) {
+            const req = liveRequests[i];
+            const y = 66 + i * 36;
+            if (i % 2 === 0) {
+              ctx.fillStyle = 'rgba(255,255,255,0.03)';
+              ctx.fillRect(20, y - 4, W - 40, 32);
+            }
+            ctx.font = '600 22px "IBM Plex Mono", monospace';
+            ctx.fillStyle = req.route === 'L1 CACHE' ? '#34d399' : req.route === 'SWARM' ? '#38bdf8' : '#f59e0b';
+            ctx.fillText(req.route.padEnd(9), 26, y);
+            ctx.fillStyle = '#e2e8f0';
+            ctx.fillText(`${req.method.padEnd(5)} ${req.endpoint}`, 182, y);
+            ctx.fillStyle = '#d6b06b';
+            ctx.fillText(req.targetNode, 686, y);
+            ctx.fillStyle = '#94a3b8';
+            ctx.fillText(`${req.latencyMs.toFixed(1)}ms`, W - 128, y);
+          }
           break;
         }
         case 'router': {
-          ctx.fillStyle = '#0b1220';
+          ctx.fillStyle = '#060c17';
           ctx.fillRect(0, 0, W, H);
-          ctx.fillStyle = '#38bdf8';
-          ctx.fillRect(0, 0, W, 4);
-          ctx.font = '600 19px "IBM Plex Mono", monospace';
-          ctx.fillStyle = '#94a3b8';
+          ctx.fillStyle = '#d6b06b';
+          ctx.fillRect(0, 0, W, 6);
+          ctx.font = '700 28px "IBM Plex Mono", monospace';
+          ctx.fillStyle = '#f8e6be';
           ctx.textAlign = 'left';
           ctx.textBaseline = 'top';
-          ctx.fillText('ROUTER CORE · LIVE SWARM', 16, 14);
-          if (routerSummary) {
-            const r = routerSummary;
-            ctx.font = '700 52px "IBM Plex Mono", monospace';
+          ctx.fillText('SUPPORTING SWARM CLUSTER · AEGIS-00 UPLINK', 24, 18);
+
+          const r = routerSummary;
+          ctx.font = '700 84px "IBM Plex Mono", monospace';
+          ctx.fillStyle = '#38bdf8';
+          ctx.fillText(r ? `${r.onlineNodes}/${r.totalNodes}` : '8/8', 24, 72);
+          ctx.font = '600 22px "IBM Plex Mono", monospace';
+          ctx.fillStyle = '#94a3b8';
+          ctx.fillText('COMPUTE NODES ONLINE', 24, 174);
+
+          ctx.font = '600 26px "IBM Plex Mono", monospace';
+          ctx.fillStyle = '#e2e8f0';
+          ctx.fillText(`SWARM REQ/1M : ${r ? Math.round(r.requests1m) : 1240}`, 390, 80);
+          ctx.fillText(`QUEUE DEPTH  : ${r ? r.totalInQueue : 12}`, 390, 124);
+          ctx.fillText(`CORE LOAD    : ${r ? r.coreLoad : 38}%`, 390, 168);
+
+          // Live Swarm Node status bar grid across bottom half
+          const totalN = r?.totalNodes ?? 8;
+          const onlineN = r?.onlineNodes ?? 8;
+          const barW = Math.floor((W - 60) / Math.max(1, totalN)) - 8;
+          for (let n = 0; n < totalN; n++) {
+            const bx = 24 + n * (barW + 8);
+            const isUp = n < onlineN;
+            ctx.fillStyle = isUp ? 'rgba(52, 211, 153, 0.18)' : 'rgba(248, 113, 113, 0.18)';
+            ctx.fillRect(bx, 232, barW, 134);
+            ctx.fillStyle = isUp ? '#34d399' : '#f87171';
+            ctx.fillRect(bx, 232, barW, 5);
+            ctx.font = '700 20px "IBM Plex Mono", monospace';
+            ctx.fillText(`N${String(n + 1).padStart(2, '0')}`, bx + 12, 248);
+            ctx.font = '500 16px "IBM Plex Mono", monospace';
+            ctx.fillStyle = '#cbd5e1';
+            ctx.fillText(isUp ? 'ONLINE' : 'DOWN', bx + 12, 282);
+            const nodeLoad = isUp ? Math.min(99, Math.round((r?.coreLoad ?? 36) + ((n * 17 + dummySeq) % 24) - 8)) : 0;
             ctx.fillStyle = '#38bdf8';
-            ctx.fillText(`${r.onlineNodes}/${r.totalNodes}`, 16, 46);
-            ctx.font = '400 18px "IBM Plex Mono", monospace';
-            ctx.fillStyle = '#64748b';
-            ctx.fillText('NODES ONLINE', 16, 104);
-            ctx.font = '400 20px "IBM Plex Mono", monospace';
-            ctx.fillStyle = '#e2e8f0';
-            ctx.fillText(`REQ/1M ${Math.round(r.requests1m)}`, W / 2, 52);
-            ctx.fillText(`QUEUE  ${r.totalInQueue}`, W / 2, 80);
-            ctx.fillText(`TOTAL  ${r.requestsTotal}`, W / 2, 108);
+            ctx.fillText(`${nodeLoad}%`, bx + 12, 316);
           }
           break;
         }
@@ -895,179 +3645,259 @@ export function buildMainOffice(
   const setSnapshot = (snap: OfficeSnapshot, summary: RouterSummary) => {
     snapshot = snap;
     routerSummary = summary;
-    // Cheap change key so we only redraw when something actually moved.
-    const key = `${snap.cacheStats.hits}|${snap.cacheStats.misses}|${snap.cacheStats.entries}|${snap.dbStats.reads}|${snap.notFoundCount}|${snap.activity[0]?.id ?? ''}|${summary.onlineNodes}|${Math.round(summary.requests1m)}|${summary.totalInQueue}`;
+    const key = `${snap.cacheStats.hits}|${snap.cacheStats.misses}|${snap.cacheStats.entries}|${snap.dbStats.reads}|${snap.notFoundCount}|${snap.activity[0]?.id ?? ''}|${summary.onlineNodes}|${Math.round(summary.requests1m)}|${summary.totalInQueue}|${Math.round(summary.coreLoad)}`;
     if (key !== lastSnapshotKey) {
       lastSnapshotKey = key;
       screensDirty = true;
     }
 
-    // Reflect the live cache contents on the shelf: filed slots glow cyan.
     const filled = new Set<number>();
     for (const e of snap.cacheEntries) {
-      let h = 2166136261;
-      for (let i = 0; i < e.key.length; i++) {
-        h ^= e.key.charCodeAt(i);
-        h = Math.imul(h, 16777619);
-      }
-      filled.add(Math.abs(h) % CACHE_SHELF_SLOT_COUNT);
+      filled.add(hashSlotIndex(e.key));
     }
-    let colorsChanged = false;
+    let changed = false;
     for (let i = 0; i < CACHE_SHELF_SLOT_COUNT; i++) {
       const want = filled.has(i) ? 1 : 0;
-      if (binderFilled[i] !== want) {
-        binderFilled[i] = want;
-        binderGlow[i] = want ? 1 : 0.6;
-        colorsChanged = true;
+      if (slotFilled[i] !== want) {
+        slotFilled[i] = want;
+        if (want) {
+          slotGlow[i] = Math.max(slotGlow[i], 0.85);
+          slotFlashHex[i] = COL_CACHE;
+        }
+        changed = true;
       }
     }
-    if (colorsChanged) binderColorsDirty = true;
+    if (changed) slotColorsDirty = true;
   };
 
-  let binderColorsDirty = true;
+  const getFocusTarget = (
+    id: string
+  ): { position: THREE.Vector3; target: THREE.Vector3 } | null => {
+    if (id === MAIN_SERVER_CORE.id) {
+      const p = officeToWorld(0.4, 6.2);
+      const t = officeToWorld(MAIN_SERVER_CORE.u, MAIN_SERVER_CORE.v);
+      return {
+        position: new THREE.Vector3(p.x, 5.4, p.z),
+        target: new THREE.Vector3(t.x, 5.0, t.z),
+      };
+    }
+    if (id === 'office-cache-storage') {
+      const p = officeToWorld(-5.4, 17.5);
+      const t = officeToWorld(CACHE_BAY.minU + 1.5, 17.5);
+      return {
+        position: new THREE.Vector3(p.x, 4.2, p.z),
+        target: new THREE.Vector3(t.x, 3.6, t.z),
+      };
+    }
+    return null;
+  };
 
   // ==========================================================================
-  // 8. WALKERS — follow the pure layout routes
+  // 10. PER-FRAME ANIMATION LOOP (LOAD-REACTIVE FANS + PULSES + CORE + LIVE FEED)
   // ==========================================================================
-  const taskCompleteListeners: Array<(taskId: number) => void> = [];
+  let disposed = false;
 
-  function spawnTask(task: CourierTask, route: Vec3Tuple[], onArrive?: () => void): boolean {
-    if (disposed) return false;
-    if (!plyReady) {
-      // Keep it until the bodies are ready, but never let the backlog grow unbounded.
-      if (pendingTasks.length < 8) pendingTasks.push({ task, route, onArrive });
-      return true;
-    }
-    const kind: WalkerKind = task.kind === 'cache-fetch' ? 'clerk' : 'runner';
-    const walker = walkers.find((w) => w.kind === kind && !w.busy);
-    if (!walker) return false;
-
-    // Out and back: the walker retraces the route home.
-    walker.path.length = 0;
-    for (const p of route) walker.path.push(new THREE.Vector3(p.x, 0, p.z));
-    for (let i = route.length - 2; i >= 0; i--) {
-      walker.path.push(new THREE.Vector3(route[i].x, 0, route[i].z));
-    }
-    walker.busy = true;
-    walker.taskId = task.id;
-    walker.legIdx = 0;
-    walker.dwellAt = route.length - 1;
-    walker.dwell = 0;
-    walker.parts.root.visible = true;
-    walker.parts.root.position.copy(walker.path[0]);
-    walker.folder.visible = true;
-    const folderMat = walker.folder.material as THREE.MeshStandardMaterial;
-    folderMat.color.setHex(
-      task.outcome === 'NOT_FOUND' ? COL_NOTFOUND : task.outcome === 'HIT' ? COL_HIT : COL_FALLBACK
-    );
-    if (onArrive) onArrive();
-    return true;
-  }
-
-  const update = (dt: number, elapsed: number, cameraPos: THREE.Vector3, paused: boolean) => {
+  const update = (
+    dt: number,
+    elapsed: number,
+    cameraPos: THREE.Vector3,
+    paused: boolean,
+    fanRgbOn = true
+  ) => {
     if (disposed) return;
 
-    // LOD: the office is a separate room, so skip all animation when the camera is far.
+    const liveLoad = routerSummary ? (routerSummary.spikeActive ? 95 : routerSummary.coreLoad) : 38;
+    const online = routerSummary ? routerSummary.onlineNodes > 0 : true;
+    const loadNorm = liveLoad / 100;
+
+    // 0. Advance dummy live API request feed every ~0.42s so all big screens & desk monitors stay alive!
+    if (!paused) {
+      dummyReqTimer += dt;
+      if (dummyReqTimer >= 0.42) {
+        dummyReqTimer = 0;
+        pushDummyRequest();
+        screensDirty = true;
+      }
+    }
+
+    // 1. Update optical data pulses racing across all loose Cache, Swarm & DB cables
+    const rpsBoost = routerSummary ? 1 + Math.min(1.3, routerSummary.requests1m / 240) : 1;
+    for (let i = 0; i < MAX_PULSES; i++) {
+      const p = pulses[i];
+      if (!p.active) {
+        _scale.set(0, 0, 0);
+        _pos.set(0, -100, 0);
+        pulseInst.setMatrixAt(i, _m4.compose(_pos, _quat.identity(), _scale));
+        continue;
+      }
+
+      if (!paused) {
+        if (p.delay > 0) {
+          p.delay -= dt;
+        } else {
+          const speedScale = i < AMBIENT_COUNT ? rpsBoost : 1;
+          p.t += dt * p.speed * speedScale * p.dir;
+          if (i < AMBIENT_COUNT) {
+            if (p.t > 1) p.t -= 1;
+            if (p.t < 0) p.t += 1;
+          } else if (p.t > 1 || p.t < 0) {
+            p.active = false;
+            _scale.set(0, 0, 0);
+            _pos.set(0, -100, 0);
+            pulseInst.setMatrixAt(i, _m4.compose(_pos, _quat.identity(), _scale));
+            continue;
+          }
+        }
+      }
+
+      if (p.delay > 0) {
+        _scale.set(0, 0, 0);
+        _pos.set(0, -100, 0);
+        pulseInst.setMatrixAt(i, _m4.compose(_pos, _quat.identity(), _scale));
+        continue;
+      }
+
+      const curve =
+        p.kind === 'swarm'
+          ? swarmCurves[p.curveIdx % swarmCurves.length]
+          : p.kind === 'db'
+            ? dbCurves[p.curveIdx % dbCurves.length]
+            : cacheCurves[p.curveIdx % cacheCurves.length];
+      const clampedT = THREE.MathUtils.clamp(p.t, 0, 1);
+      curve.getPointAt(clampedT, _pos);
+      curve.getTangentAt(clampedT, _tan);
+      if (p.dir < 0) _tan.negate();
+
+      _quat.setFromUnitVectors(_zAxis, _tan.normalize());
+      _scale.set(1, 1, p.scaleLen);
+      pulseInst.setMatrixAt(i, _m4.compose(_pos, _quat, _scale));
+      _col.setHex(p.colorHex);
+      pulseInst.setColorAt(i, _col);
+    }
+    _scale.set(1, 1, 1);
+    pulseInst.instanceMatrix.needsUpdate = true;
+    if (pulseInst.instanceColor) pulseInst.instanceColor.needsUpdate = true;
+
+    // 2. Decay NVMe cache slot flashes smoothly
+    let anyDecay = false;
+    for (let i = 0; i < CACHE_SHELF_SLOT_COUNT; i++) {
+      if (slotGlow[i] > 0.001) {
+        slotGlow[i] = Math.max(0, slotGlow[i] - dt * 0.9);
+        anyDecay = true;
+      }
+    }
+    if (slotColorsDirty || anyDecay) {
+      slotColorsDirty = false;
+      for (let i = 0; i < CACHE_SHELF_SLOT_COUNT; i++) {
+        if (slotGlow[i] > 0.02) {
+          _col.setHex(slotFlashHex[i] || COL_CACHE).multiplyScalar(0.75 + slotGlow[i] * 0.85);
+        } else if (slotFilled[i]) {
+          _col.setHex(COL_CACHE).multiplyScalar(0.72);
+        } else {
+          _col.copy(EMPTY_SLOT_COL);
+        }
+        cacheSlots.setColorAt(i, _col);
+      }
+      if (cacheSlots.instanceColor) cacheSlots.instanceColor.needsUpdate = true;
+    }
+
+    // 3. OMEGA-PRIME Quantum Optical Core, 3 Gimbal Rings, Particles & Load-Reactive RGB Fans
+    if (!paused) {
+      coreSpindleGroup.rotation.y += dt * (0.45 + loadNorm * 0.95);
+      coreHeart.rotation.x += dt * (0.65 + loadNorm * 0.85);
+      coreHeart.rotation.y -= dt * (0.85 + loadNorm * 1.1);
+      coreCageWire.rotation.y += dt * 0.55;
+      coreCageWire.rotation.z -= dt * 0.35;
+
+      gimbalOuter.rotation.y += dt * (0.68 + loadNorm * 1.0);
+      gimbalOuter.rotation.x = Math.sin(elapsed * 0.58) * 0.36;
+      gimbalMid.rotation.z -= dt * (0.82 + loadNorm * 1.1);
+      gimbalMid.rotation.y += dt * 0.42;
+      gimbalInner.rotation.x += dt * (1.1 + loadNorm * 1.25);
+
+      // Swirl 420 quantum core particles cleanly without allocations
+      const posAttr = coreParticleGeo.getAttribute('position') as THREE.BufferAttribute;
+      const arr = posAttr.array as Float32Array;
+      const speedMult = 0.65 + loadNorm * 1.15;
+      for (let i = 0; i < coreParticleCount; i++) {
+        pAngles[i] += dt * pSpeeds[i] * speedMult;
+        arr[i * 3] = Math.cos(pAngles[i]) * pRadii[i];
+        arr[i * 3 + 2] = Math.sin(pAngles[i]) * pRadii[i];
+      }
+      posAttr.needsUpdate = true;
+    }
+
+    computeLoadRgbColor(liveLoad, online, _fanLoadCol);
+    coreCrystalMat.color.lerp(_fanLoadCol, Math.min(1, dt * 6));
+    coreCrystalMat.emissive.lerp(_fanLoadCol, Math.min(1, dt * 6));
+    coreCrystalMat.emissiveIntensity = 1.45 + loadNorm * 0.65 + Math.sin(elapsed * 3.2) * 0.16;
+    coreAccentLight.color.lerp(_fanLoadCol, Math.min(1, dt * 4));
+    coolantSightMat.emissiveIntensity = 1.15 + Math.sin(elapsed * 2.0) * 0.2;
+
+    const targetRpm = paused ? 0 : 4.8 + loadNorm * 10.5;
+    const targetFanEmissive = fanRgbOn && online ? 1.45 + loadNorm * 0.75 : 0.0;
+    for (let i = 0; i < officeFans.length; i++) {
+      const f = officeFans[i];
+      f.currentSpeed = THREE.MathUtils.damp(f.currentSpeed, targetRpm * f.speedScale, 2.2, dt);
+      if (f.axis === 'y') {
+        f.rotor.rotation.y += dt * f.currentSpeed * f.dir;
+      } else {
+        f.rotor.rotation.z += dt * f.currentSpeed * f.dir;
+      }
+      if (fanRgbOn && online) {
+        f.rgbRingMat.color.lerp(_fanLoadCol, Math.min(1, dt * 8));
+        f.rgbRingMat.emissive.lerp(_fanLoadCol, Math.min(1, dt * 8));
+      } else {
+        f.rgbRingMat.color.lerp(_fanOffCol, Math.min(1, dt * 10));
+        f.rgbRingMat.emissive.lerp(_fanOffCol, Math.min(1, dt * 10));
+      }
+      f.rgbRingMat.emissiveIntensity = THREE.MathUtils.damp(
+        f.rgbRingMat.emissiveIntensity,
+        targetFanEmissive,
+        9,
+        dt
+      );
+    }
+
+    // Animate all 158 Main-Room-style Dual-Layer Armored Fiber-Optic Cables!
+    officeArmoredCables.update(elapsed, loadNorm, currentRoomLight);
+
+    // 4. Distance LOD for mega-screens, desk monitors & seated engineers
     const officeCenter = officeToWorld(0, OFFICE_END_V / 2);
     const dx = cameraPos.x - officeCenter.x;
     const dz = cameraPos.z - officeCenter.z;
     const near = dx * dx + dz * dz < LOD_DISTANCE * LOD_DISTANCE;
 
-    // Screens: at most 4 Hz, only when dirty, only when someone can see them.
     screenTimer += dt;
-    if (near && screensDirty && screenTimer >= SCREEN_REDRAW_INTERVAL) {
+    if ((near || !snapshot) && screensDirty && screenTimer >= SCREEN_REDRAW_INTERVAL) {
       screenTimer = 0;
       screensDirty = false;
       drawScreens();
     }
 
-    if (binderColorsDirty) {
-      binderColorsDirty = false;
-      for (let i = 0; i < CACHE_SHELF_SLOT_COUNT; i++) {
-        if (binderFilled[i]) {
-          _col.setHex(COL_CACHE).multiplyScalar(0.55 + binderGlow[i] * 0.45);
-        } else {
-          _col.setHex(0x2c333f);
-        }
-        binders.setColorAt(i, _col);
-      }
-      if (binders.instanceColor) binders.instanceColor.needsUpdate = true;
-    }
+    if (!near || paused) return;
 
-    if (!near) return;
-
-    // Seated clerks breathe and shift at their desks.
     for (let i = 0; i < seated.length; i++) {
-      if (!paused) animateSeatedHumanPose(seated[i].parts, dt, elapsed, seated[i].phase, false);
-    }
-
-    if (paused) return;
-
-    // Walkers advance along their piecewise-linear path at constant speed.
-    for (let i = 0; i < walkers.length; i++) {
-      const wk = walkers[i];
-      if (!wk.busy) continue;
-
-      if (wk.dwell > 0) {
-        wk.dwell -= dt;
-        animateSeatedHumanPose(wk.parts, dt, elapsed, wk.phase, false);
-        continue;
-      }
-
-      const target = wk.path[wk.legIdx + 1];
-      if (!target) {
-        // Errand finished: park the walker and free the planner slot.
-        wk.busy = false;
-        wk.parts.root.visible = false;
-        wk.folder.visible = false;
-        const id = wk.taskId;
-        wk.taskId = null;
-        if (id) taskCompleteListeners.forEach((fn) => fn(id));
-        continue;
-      }
-
-      const root = wk.parts.root;
-      _pos.copy(target).sub(root.position);
-      const dist = Math.hypot(_pos.x, _pos.z);
-      const step = wk.speed * dt;
-      if (dist <= step) {
-        root.position.copy(target);
-        wk.legIdx++;
-        if (wk.legIdx === wk.dwellAt) {
-          wk.dwell = DWELL_MIN + Math.random() * (DWELL_MAX - DWELL_MIN);
-        }
-      } else {
-        root.position.x += (_pos.x / dist) * step;
-        root.position.z += (_pos.z / dist) * step;
-        // Damped turn towards the direction of travel (bearing: x = sin, z = -cos).
-        const want = Math.atan2(_pos.x, -_pos.z);
-        let delta = want - root.rotation.y;
-        while (delta > Math.PI) delta -= Math.PI * 2;
-        while (delta < -Math.PI) delta += Math.PI * 2;
-        root.rotation.y += delta * Math.min(1, dt * 6);
-      }
-      wk.walkCycle += dt * wk.speed * 1.5;
-      animateWalkingHumanPose(wk.parts, dt, wk.walkCycle);
+      animateSeatedHumanPose(seated[i].parts, dt, elapsed, seated[i].phase, false);
     }
   };
 
+  let currentRoomLight = 1.0;
   const setRoomLightLevel = (level: number) => {
     const l = THREE.MathUtils.clamp(level, 0, 1);
-    panelLightMat.emissiveIntensity = 0.35 + l * 1.15;
-    fillA.intensity = 10 + l * 30;
-    fillB.intensity = 8 + l * 26;
+    currentRoomLight = l;
+    panelLightMat.emissiveIntensity = 0.35 + l * 0.95;
+    fillA.intensity = 14 + l * 32;
+    fillB.intensity = 16 + l * 34;
   };
 
   const setNodeRingRadius = (_r: number) => {
-    // Routes are rebuilt by the controller from the layout module, which takes the radius
-    // as a parameter, so the rig itself holds no baked ring geometry. Kept for symmetry
-    // with the vault rig and so topology changes have a single entry point.
+    // Overhead optical trunks clear the node ring height cleanly (y >= 7.4).
   };
 
   const dispose = () => {
     disposed = true;
-    pendingTasks.length = 0;
-    taskCompleteListeners.length = 0;
+    officeArmoredCables.dispose();
     group.traverse((o) => {
       if ((o as THREE.InstancedMesh).isInstancedMesh) {
         (o as THREE.InstancedMesh).dispose();
@@ -1083,17 +3913,19 @@ export function buildMainOffice(
     group.clear();
   };
 
+  // Paint all screens & desk monitors immediately so frame 1 is live & populated!
+  drawScreens();
+
   return {
     group,
     hitProxies,
+    screenPickables,
     setSnapshot,
-    spawnTask,
+    triggerLookupPulse,
+    getFocusTarget,
     update,
     setRoomLightLevel,
     setNodeRingRadius,
-    onTaskComplete: (fn) => {
-      taskCompleteListeners.push(fn);
-    },
     dispose,
   };
 }

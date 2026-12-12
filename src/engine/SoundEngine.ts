@@ -1,13 +1,52 @@
 import { AudioChannelConfig } from '../types/router';
 
+export interface BuzzerPreset {
+  wave: OscillatorType;
+  frequency: number;
+  detune: number;
+  sweep: number;
+  duration: number;
+  pulses: number;
+  gap: number;
+  attack: number;
+  release: number;
+  volume: number;
+  drive: number;
+  cutoff: number;
+  resonance: number;
+  tremRate: number;
+  tremDepth: number;
+}
+
+export const BUZZER: BuzzerPreset = {
+  wave: 'square',
+  frequency: 866,
+  detune: 0,
+  sweep: 0,
+  duration: 3,
+  pulses: 1,
+  gap: 0,
+  attack: 0,
+  release: 0.05,
+  volume: 0.6,
+  drive: 8,
+  cutoff: 3000,
+  resonance: 2.5,
+  tremRate: 30,
+  tremDepth: 0,
+};
+
+interface ActiveBuzzerHandle {
+  duration: number;
+  stop: () => void;
+}
+
 /**
  * Multi-Channel Procedural Data-Center Acoustic & Telemetry Audio Engine:
  * - Fans Channel: BIG Main Server turbine + 7 Rack exhaust fans (balanced so they never drown out beeps or breaker SFX!)
  * - Pipes Channel: Chiller fluid flow + 60Hz/120Hz pump hum
- * - Processing Beeps Channel: Continuous request- & load-reactive server processing beeps!
- *     * More requests -> faster, crisp telemetry beep cadence
- *     * High load / spike -> rich high-priority dual-tone tactical telemetry cadence with warm harmonic weight
- * - SFX Channel: Loud, punchy 3D Wall Switchboard mechanical breaker CLUNK, heavy braided cable whip, UI hand-click pop, spike swell
+ * - Buzzer Channel: 866 Hz square-wave driven hardware buzzer (request-cadence pulses + full 3s sustained spike buzzer)
+ * - SFX Channel: Loud, punchy 3D Wall Switchboard mechanical breaker CLUNK, heavy braided cable whip, UI hand-click pop
  * - Music Channel: Optional ambient synth pad
  */
 export class SoundEngine {
@@ -39,23 +78,152 @@ export class SoundEngine {
     music: false,
   };
 
-  // Continuous processing beep scheduler state
+  // Continuous processing buzzer scheduler state & sustained alarm tracker
   private nextBeepAtMs = 0;
   private beepStep = 0;
   private lastPingAt = 0;
+  private wasSpikeActive = false;
+  private sustainedBuzzerUntilMs = 0;
+  private activeBuzzerHandles = new Set<ActiveBuzzerHandle>();
+  private driveCurveCache = new Map<number, Float32Array<ArrayBuffer>>();
 
   public setEnabled(next: boolean) {
     this.enabled = next;
     if (next) {
       this.start();
     } else {
+      this.stopAllBuzzers();
       this.stop();
     }
   }
 
   public setChannels(next: AudioChannelConfig) {
     this.channels = { ...next };
+    if (!next.beeps) {
+      this.stopAllBuzzers();
+    }
     this.applyChannelGains();
+  }
+
+  private getDriveCurve(drive: number): Float32Array<ArrayBuffer> | null {
+    if (drive <= 0) return null;
+    const cached = this.driveCurveCache.get(drive);
+    if (cached) return cached;
+    const curve = new Float32Array(new ArrayBuffer(1024 * 4));
+    for (let i = 0; i < 1024; i++) {
+      const x = (i / 1023) * 2 - 1;
+      curve[i] = ((1 + drive) * x) / (1 + drive * Math.abs(x));
+    }
+    this.driveCurveCache.set(drive, curve);
+    return curve;
+  }
+
+  private stopAllBuzzers() {
+    this.activeBuzzerHandles.forEach((h) => h.stop());
+    this.activeBuzzerHandles.clear();
+    this.sustainedBuzzerUntilMs = 0;
+  }
+
+  private synthesizeBuzzer(
+    ctx: AudioContext,
+    destination: AudioNode,
+    s: BuzzerPreset,
+    when = ctx.currentTime + 0.01
+  ): ActiveBuzzerHandle {
+    const sources: AudioScheduledSourceNode[] = [];
+    const pulses = Math.max(1, Math.round(s.pulses));
+    const total = pulses * s.duration + (pulses - 1) * s.gap;
+    const curve = this.getDriveCurve(s.drive);
+
+    for (let p = 0; p < pulses; p++) {
+      const t = when + p * (s.duration + s.gap);
+      const end = t + s.duration;
+
+      const mix = ctx.createGain();
+      mix.gain.value = 0.5;
+
+      [s.frequency, s.frequency + s.detune].forEach((f) => {
+        const osc = ctx.createOscillator();
+        osc.type = s.wave;
+        osc.frequency.setValueAtTime(f, t);
+        osc.frequency.linearRampToValueAtTime(Math.max(20, f + s.sweep), end);
+        osc.connect(mix);
+        osc.start(t);
+        osc.stop(end);
+        sources.push(osc);
+      });
+
+      let node: AudioNode = mix;
+      if (curve) {
+        const shaper = ctx.createWaveShaper();
+        shaper.curve = curve;
+        node.connect(shaper);
+        node = shaper;
+      }
+
+      const filter = ctx.createBiquadFilter();
+      filter.type = 'lowpass';
+      filter.frequency.value = s.cutoff;
+      filter.Q.value = s.resonance;
+
+      const trem = ctx.createGain();
+      trem.gain.value = 1 - s.tremDepth / 2;
+      const lfo = ctx.createOscillator();
+      const lfoAmt = ctx.createGain();
+      lfo.type = 'square';
+      lfo.frequency.value = s.tremRate;
+      lfoAmt.gain.value = s.tremDepth / 2;
+      lfo.connect(lfoAmt).connect(trem.gain);
+      lfo.start(t);
+      lfo.stop(end);
+      sources.push(lfo);
+
+      const env = ctx.createGain();
+      const attack = Math.min(s.attack, s.duration / 2);
+      const release = Math.min(s.release, s.duration / 2);
+      env.gain.setValueAtTime(0, t);
+      env.gain.linearRampToValueAtTime(s.volume, t + attack);
+      env.gain.setValueAtTime(s.volume, Math.max(t + attack, end - release));
+      env.gain.linearRampToValueAtTime(0, end);
+
+      node.connect(filter).connect(trem).connect(env).connect(destination);
+    }
+
+    let stopped = false;
+    const handle: ActiveBuzzerHandle = {
+      duration: total,
+      stop: () => {
+        if (stopped) return;
+        stopped = true;
+        sources.forEach((n) => {
+          try {
+            n.stop();
+          } catch {
+            // already stopped
+          }
+        });
+        this.activeBuzzerHandles.delete(handle);
+      },
+    };
+    this.activeBuzzerHandles.add(handle);
+    if (sources.length > 0) {
+      sources[0].onended = () => {
+        this.activeBuzzerHandles.delete(handle);
+      };
+    }
+    return handle;
+  }
+
+  /**
+   * Triggers the exact 866 Hz driven square-wave BUZZER preset (or a custom override).
+   */
+  public playBuzzer(overrides?: Partial<BuzzerPreset>): ActiveBuzzerHandle | null {
+    if (!this.enabled || !this.channels.beeps || !this.ctx || !this.beepsBus) return null;
+    if (this.ctx.state === 'suspended') {
+      void this.ctx.resume();
+    }
+    const preset: BuzzerPreset = overrides ? { ...BUZZER, ...overrides } : BUZZER;
+    return this.synthesizeBuzzer(this.ctx, this.beepsBus, preset, this.ctx.currentTime + 0.01);
   }
 
   private applyChannelGains() {
@@ -370,29 +538,47 @@ export class SoundEngine {
       );
     }
 
-    // 2. Realistic Request-Frequency Hardware Rack Buzzer Sequencer!
-    if (paused || !this.channels.beeps || !this.beepsBus) return;
-    if (totalRps <= 0) return;
+    // 2. Hardware Rack Buzzer Sequencer (exact 866 Hz driven square-wave buzzer voice!)
+    if (paused || !this.channels.beeps || !this.beepsBus) {
+      this.wasSpikeActive = spikeActive;
+      return;
+    }
+
     const nowMs = performance.now();
+
+    // When a traffic spike starts, sound the full sustained 3-second BUZZER preset
+    if (spikeActive && !this.wasSpikeActive) {
+      this.wasSpikeActive = true;
+      this.stopAllBuzzers();
+      const handle = this.playBuzzer(BUZZER);
+      if (handle) {
+        this.sustainedBuzzerUntilMs = nowMs + handle.duration * 1000 + 80;
+        this.nextBeepAtMs = this.sustainedBuzzerUntilMs;
+      }
+      return;
+    }
+    this.wasSpikeActive = spikeActive;
+
+    // Wait while the sustained 3-second spike buzzer is ringing out
+    if (nowMs < this.sustainedBuzzerUntilMs) return;
+
+    if (totalRps <= 0) return;
     if (nowMs < this.nextBeepAtMs) return;
 
-    // Buzzer repetition frequency directly tracks live incoming request rate (RPS)!
-    // Low RPS (~15-25/s): ~260-320ms | Mid RPS (~50-75/s): ~115-165ms | High / Spike (100+/s): ~60-88ms!
+    // Buzzer pulse repetition rate directly tracks live incoming request rate (RPS)
     const rpsClamped = Math.max(5, Math.min(180, totalRps));
     const baseInterval = 3600 / (rpsClamped + 8);
-    const intervalMs = Math.max(
-      58,
-      Math.min(340, baseInterval * (spikeActive ? 0.82 : 1.0))
-    ) + (Math.random() - 0.5) * 16;
+    const intervalMs =
+      Math.max(85, Math.min(360, baseInterval * (spikeActive ? 0.85 : 1.0))) +
+      (Math.random() - 0.5) * 14;
     this.nextBeepAtMs = nowMs + intervalMs;
 
     this.triggerHardwareBuzzer(loadNorm, rpsClamped / 140, spikeActive);
   }
 
   /**
-   * Realistic industrial server-rack piezoelectric / electromagnetic buzzer pulse!
-   * Gritty dual sawtooth+square low-mid buzz through resonant bandpass + crisp mechanical relay snap.
-   * Sounds authentic like real enterprise data-center hardware under active request load.
+   * Request-cadence pulse using the exact 866 Hz square-wave BUZZER synth chain
+   * (dual square oscillators -> drive=8 waveshaper -> 3000 Hz Q=2.5 lowpass -> LFO tremolo -> env).
    */
   private triggerHardwareBuzzer(
     loadNorm: number,
@@ -401,95 +587,29 @@ export class SoundEngine {
   ) {
     if (!this.ctx || !this.beepsBus) return;
     const ctx = this.ctx;
-    const now = ctx.currentTime;
     const step = this.beepStep++;
-
     const highLoad = spikeActive || loadNorm >= 0.72;
-    const dur = highLoad ? 0.044 : 0.056;
 
-    // Slight organic pitch variation across racks (authentic industrial low-mid buzz range: 138–195 Hz!)
-    const baseHz = (highLoad ? 176 : 146) + (step % 4) * 7 + (Math.random() - 0.5) * 4;
+    const dest: AudioNode = ctx.createStereoPanner
+      ? (() => {
+          const panner = ctx.createStereoPanner();
+          panner.pan.value = Math.sin(step * 1.35) * 0.35;
+          panner.connect(this.beepsBus!);
+          return panner;
+        })()
+      : this.beepsBus;
 
-    // Primary gritty sawtooth buzz coil
-    const buzzSaw = ctx.createOscillator();
-    buzzSaw.type = 'sawtooth';
-    buzzSaw.frequency.setValueAtTime(baseHz, now);
-
-    // Secondary square buzz harmonic (+1 octave, slightly detuned for real electromechanical rasp!)
-    const buzzSq = ctx.createOscillator();
-    buzzSq.type = 'square';
-    buzzSq.frequency.setValueAtTime(baseHz * 2.015, now);
-
-    // Tight industrial buzzer enclosure resonator bandpass (removes harsh shrillness, gives authentic physical buzz!)
-    const resonator = ctx.createBiquadFilter();
-    resonator.type = 'bandpass';
-    resonator.frequency.setValueAtTime(highLoad ? 640 : 480 + rpsNorm * 110, now);
-    resonator.Q.value = 2.4;
-
-    const env = ctx.createGain();
-    const peakAmp = highLoad ? 0.165 : 0.115 + rpsNorm * 0.035;
-    env.gain.setValueAtTime(0.0001, now);
-    env.gain.linearRampToValueAtTime(peakAmp, now + 0.004);
-    env.gain.setValueAtTime(peakAmp * 0.85, now + dur * 0.65);
-    env.gain.exponentialRampToValueAtTime(0.0001, now + dur);
-
-    // Subtle mechanical relay armature tick right on attack
-    const tickOsc = ctx.createOscillator();
-    tickOsc.type = 'square';
-    tickOsc.frequency.setValueAtTime(1080 + (step % 3) * 140, now);
-    const tickFilter = ctx.createBiquadFilter();
-    tickFilter.type = 'bandpass';
-    tickFilter.frequency.value = 1450;
-    tickFilter.Q.value = 2.0;
-    const tickEnv = ctx.createGain();
-    tickEnv.gain.setValueAtTime(0.0001, now);
-    tickEnv.gain.linearRampToValueAtTime(peakAmp * 0.42, now + 0.002);
-    tickEnv.gain.exponentialRampToValueAtTime(0.0001, now + 0.012);
-
-    const panner = ctx.createStereoPanner ? ctx.createStereoPanner() : null;
-    buzzSaw.connect(resonator);
-    buzzSq.connect(resonator);
-    resonator.connect(env);
-    tickOsc.connect(tickFilter);
-    tickFilter.connect(tickEnv);
-
-    if (panner) {
-      panner.pan.value = Math.sin(step * 1.35) * 0.42;
-      env.connect(panner);
-      tickEnv.connect(panner);
-      panner.connect(this.beepsBus);
-    } else {
-      env.connect(this.beepsBus);
-      tickEnv.connect(this.beepsBus);
-    }
-
-    buzzSaw.start(now);
-    buzzSq.start(now);
-    tickOsc.start(now);
-    buzzSaw.stop(now + dur + 0.015);
-    buzzSq.stop(now + dur + 0.015);
-    tickOsc.stop(now + 0.018);
-
-    // Heavy load / spike: quick double-chatter second buzz pulse on alternate cycles
-    if (highLoad && step % 2 === 0) {
-      const t2 = now + 0.036;
-      const buzz2 = ctx.createOscillator();
-      buzz2.type = 'sawtooth';
-      buzz2.frequency.setValueAtTime(baseHz * 1.12, t2);
-      const res2 = ctx.createBiquadFilter();
-      res2.type = 'bandpass';
-      res2.frequency.value = 720;
-      res2.Q.value = 2.8;
-      const env2 = ctx.createGain();
-      env2.gain.setValueAtTime(0.0001, t2);
-      env2.gain.linearRampToValueAtTime(0.11, t2 + 0.004);
-      env2.gain.exponentialRampToValueAtTime(0.0001, t2 + 0.034);
-      buzz2.connect(res2);
-      res2.connect(env2);
-      env2.connect(this.beepsBus);
-      buzz2.start(t2);
-      buzz2.stop(t2 + 0.045);
-    }
+    this.synthesizeBuzzer(
+      ctx,
+      dest,
+      {
+        ...BUZZER,
+        duration: highLoad ? 0.068 : 0.056,
+        release: 0.02,
+        volume: highLoad ? 0.24 : 0.14 + rpsNorm * 0.06,
+      },
+      ctx.currentTime + 0.005
+    );
   }
 
   /**
@@ -633,27 +753,12 @@ export class SoundEngine {
   }
 
   public playSpikeAlarm() {
-    if (!this.enabled || !this.channels.sfx || !this.ctx || !this.sfxBus) return;
-    const ctx = this.ctx;
-    const now = ctx.currentTime;
-
-    const freqs = [220.0, 329.63, 440.0];
-    freqs.forEach((f, idx) => {
-      const osc = ctx.createOscillator();
-      osc.type = 'triangle';
-      osc.frequency.setValueAtTime(f * 0.94, now);
-      osc.frequency.exponentialRampToValueAtTime(f * 1.12, now + 0.55);
-
-      const env = ctx.createGain();
-      env.gain.setValueAtTime(0.0001, now);
-      env.gain.linearRampToValueAtTime(0.12 / (idx + 1), now + 0.08);
-      env.gain.exponentialRampToValueAtTime(0.0001, now + 0.85);
-
-      osc.connect(env);
-      env.connect(this.sfxBus!);
-      osc.start(now);
-      osc.stop(now + 0.9);
-    });
+    if (!this.enabled || !this.ctx) return;
+    const dest = this.channels.beeps && this.beepsBus ? this.beepsBus : this.channels.sfx ? this.sfxBus : null;
+    if (!dest) return;
+    this.stopAllBuzzers();
+    const handle = this.synthesizeBuzzer(this.ctx, dest, BUZZER, this.ctx.currentTime + 0.01);
+    this.sustainedBuzzerUntilMs = performance.now() + handle.duration * 1000 + 80;
   }
 
   public playDoorSlide(opening: boolean) {
@@ -726,6 +831,7 @@ export class SoundEngine {
   }
 
   public dispose() {
+    this.stopAllBuzzers();
     for (const src of this.activeSources) {
       try {
         src.stop();

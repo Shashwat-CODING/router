@@ -437,7 +437,7 @@ export function buildMainServerMonolith(
   group.add(lowerSkirt);
 
   const lowerHazard = new THREE.Mesh(
-    new THREE.CylinderGeometry(2.72, 2.78, 0.16, 8, 1, true),
+    new THREE.CylinderGeometry(2.70, 2.77, 0.15, 8, 1, true),
     hazardMat
   );
   lowerHazard.position.y = baseY + 0.78;
@@ -812,7 +812,7 @@ export function buildMainServerMonolith(
   group.add(crownDeck);
 
   const crownHazard = new THREE.Mesh(
-    new THREE.CylinderGeometry(2.64, 2.64, 0.15, 8, 1, true),
+    new THREE.CylinderGeometry(2.67, 2.61, 0.15, 8, 1, true),
     hazardMat
   );
   crownHazard.position.y = baseY + 6.28;
@@ -1106,6 +1106,9 @@ export function buildMainServerMonolith(
       opacity: 0,
       side: THREE.DoubleSide,
       depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -2,
     })
   );
   hoverRing.rotation.x = -Math.PI / 2;
@@ -1120,10 +1123,13 @@ export function buildMainServerMonolith(
       opacity: 0,
       side: THREE.DoubleSide,
       depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -3,
+      polygonOffsetUnits: -3,
     })
   );
   selectRing.rotation.x = -Math.PI / 2;
-  selectRing.position.y = 0.055;
+  selectRing.position.y = 0.058;
   group.add(selectRing);
 
   const hitProxy = new THREE.Mesh(
@@ -1373,9 +1379,10 @@ export function buildMainServerMonolith(
     coreParticles.rotation.y += dt * (0.85 + loadNorm * 1.4);
 
     const targetFanRpm = 5.2 + loadNorm * 11.5 + spikeIntensity * 4.5;
-    const rgbSpeed = 0.16 + loadNorm * 0.14 + spikeIntensity * 0.18;
+    const effectiveCoreLoad = spikeIntensity > 0.25 ? 95 : coreLoad;
+    computeLoadRgbColor(effectiveCoreLoad, true, _fanRgbColor);
     const targetRgbEmissive = fanRgbOn
-      ? 1.7 + loadNorm * 0.55 + spikeIntensity * 0.55
+      ? 1.55 + loadNorm * 0.65 + spikeIntensity * 0.55
       : 0.0;
     for (let i = 0; i < inertialFans.length; i++) {
       const f = inertialFans[i];
@@ -1387,7 +1394,6 @@ export function buildMainServerMonolith(
         f.rotor.rotation.z += dt * f.currentSpeed * f.dir;
       }
       if (fanRgbOn) {
-        _fanRgbColor.setHSL((elapsed * rgbSpeed + i * 0.18) % 1, 0.94, 0.56);
         f.rgbRingMat.color.lerp(_fanRgbColor, Math.min(1, dt * 8));
         f.rgbRingMat.emissive.lerp(_fanRgbColor, Math.min(1, dt * 8));
       } else {
@@ -1904,6 +1910,9 @@ export function buildServerNodeRack(
       opacity: 0,
       side: THREE.DoubleSide,
       depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -2,
     })
   );
   hoverRing.rotation.x = -Math.PI / 2;
@@ -1918,10 +1927,13 @@ export function buildServerNodeRack(
       opacity: 0,
       side: THREE.DoubleSide,
       depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -3,
+      polygonOffsetUnits: -3,
     })
   );
   selectRing.rotation.x = -Math.PI / 2;
-  selectRing.position.y = 0.055;
+  selectRing.position.y = 0.058;
   group.add(selectRing);
 
   const hitProxy = new THREE.Mesh(
@@ -2124,8 +2136,7 @@ export function buildServerNodeRack(
       const targetRpm = !state.online ? 0.0 : 5.0 + (state.load / 100) * 12.5;
       const inertiaRate = !state.online ? 0.9 : 2.5;
       const rgbActive = fanRgbOn && state.online;
-      const rgbSpeed = 0.16 + (state.load / 100) * 0.14;
-      const targetFanEmissive = rgbActive ? 1.75 + (state.load / 100) * 0.75 : 0.0;
+      const targetFanEmissive = rgbActive ? 1.55 + (state.load / 100) * 0.85 : 0.0;
 
       for (let f = 0; f < inertialFans.length; f++) {
         const fan = inertialFans[f];
@@ -2137,13 +2148,8 @@ export function buildServerNodeRack(
         );
         fan.rotor.rotation.z += dt * fan.currentSpeed * fan.dir;
         if (rgbActive) {
-          _fanRgbColor.setHSL(
-            (elapsed * rgbSpeed + f * 0.24 + nodeIndex * 0.11) % 1,
-            0.94,
-            0.56
-          );
-          fan.rgbRingMat.color.lerp(_fanRgbColor, Math.min(1, dt * 8));
-          fan.rgbRingMat.emissive.lerp(_fanRgbColor, Math.min(1, dt * 8));
+          fan.rgbRingMat.color.lerp(_rgbTarget, Math.min(1, dt * 8));
+          fan.rgbRingMat.emissive.lerp(_rgbTarget, Math.min(1, dt * 8));
         } else {
           fan.rgbRingMat.color.lerp(_fanOffColor, Math.min(1, dt * 10));
           fan.rgbRingMat.emissive.lerp(_fanOffColor, Math.min(1, dt * 10));

@@ -4,7 +4,7 @@ import {
   RouterSummary,
   ServerNodeState,
 } from '../types/router';
-import { BUNKER_CEILING_Y, BUNKER_RADIUS } from './bunkerArchitecture';
+import { BUNKER_CEILING_Y, BUNKER_RADIUS, computeLoadRgbColor } from './bunkerArchitecture';
 
 export interface WorkstationSeatAnchor {
   id: string;
@@ -734,6 +734,7 @@ export function buildNocDisplaysAndDesks(
       metalness: 0.28,
       transparent: true,
       opacity: 0.56,
+      depthWrite: false,
     })
   );
   const contactShadowMat = trackMat(
@@ -742,6 +743,9 @@ export function buildNocDisplaysAndDesks(
       transparent: true,
       depthWrite: false,
       opacity: 0.48,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -2,
     })
   );
 
@@ -1135,6 +1139,7 @@ export function buildNocDisplaysAndDesks(
     const glassPanel = new THREE.Mesh(pcGlassGeo, glassSideMat);
     glassPanel.rotation.y = -Math.PI / 2;
     glassPanel.position.x = -0.315;
+    glassPanel.renderOrder = 2;
     pcGroup.add(glassPanel);
 
     const fanYs = [-0.32, 0.0, 0.32];
@@ -1284,14 +1289,15 @@ export function buildNocDisplaysAndDesks(
     robotStatuses: Array<{ code: string; task: string; target: string; battery: number }>,
     fanRgbOn: boolean
   ) => {
-    // Smooth 60fps RGB spectrum animation across all 18 workstation PC tower fans (zero extra draw calls!)
-    const targetPcFanEmissive = fanRgbOn ? 1.85 : 0.0;
+    // Smooth 60fps load-reactive RGB color across all 18 workstation PC tower fans
+    const effectiveLoad = summary.spikeActive ? 95 : summary.coreLoad;
+    computeLoadRgbColor(effectiveLoad, summary.onlineNodes > 0, _pcFanRgbColor);
+    const targetPcFanEmissive = fanRgbOn ? 1.55 + (effectiveLoad / 100) * 0.55 : 0.0;
     for (let fi = 0; fi < pcFanRgbMats.length; fi++) {
       const m = pcFanRgbMats[fi];
       if (fanRgbOn) {
-        _pcFanRgbColor.setHSL((elapsed * 0.22 + fi * 0.33) % 1, 0.94, 0.56);
-        m.color.lerp(_pcFanRgbColor, Math.min(1, dt * 10));
-        m.emissive.lerp(_pcFanRgbColor, Math.min(1, dt * 10));
+        m.color.lerp(_pcFanRgbColor, Math.min(1, dt * 8));
+        m.emissive.lerp(_pcFanRgbColor, Math.min(1, dt * 8));
       } else {
         m.color.lerp(_pcFanOffColor, Math.min(1, dt * 10));
         m.emissive.lerp(_pcFanOffColor, Math.min(1, dt * 10));

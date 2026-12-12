@@ -8,8 +8,8 @@ export const HALLWAY_CEILING_Y = 7.6;
 export const DB_VAULT_HALF_W = 13.0;
 export const DB_VAULT_DEPTH = 26.0;
 export const DB_VAULT_END_Z = HALLWAY_END_Z - DB_VAULT_DEPTH; // ~ -64.0203m
-// Tight architectural enterprise ceiling height right above the 5.85m 42U racks (matches reference photo!)
-export const DB_VAULT_CEILING_Y = 7.05;
+// Soaring cathedral-height enterprise vault ceiling (13.6m) for overhead tech screens, turbines, and Master Fiber Hub
+export const DB_VAULT_CEILING_Y = 13.6;
 
 // Symmetrical Enterprise Cold-Aisle Corridor Geometry (matched to reference photo)
 export const AISLE_RACK_CENTER_X = 4.35; // Front glass doors sit at x = ±3.05 -> 6.1m wide glossy cold aisle!
