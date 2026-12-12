@@ -1,0 +1,51 @@
+== rack group placement
+1483:  group.rotation.y = facingYaw;
+1879:  group.updateMatrixWorld(true);
+1883:  const localSockets: Array<[number, number, number]> = [];
+1886:      if (localSockets.length >= portsPerNode) break;
+1887:      localSockets.push([-spanW * 0.5 + c * colStep, ry, 0.79]);
+1891:  const portSockets: THREE.Vector3[] = localSockets.map(([lx, ly, lz]) => {
+== manifold sockets 1054-1095
+      const manifoldY = baseY + 5.72;
+      const manifoldR = 2.52;
+      const manifoldBox = new THREE.Mesh(
+        new THREE.BoxGeometry(boxW, 0.62, 0.34),
+        chassisCharcoalMat
+      );
+      manifoldBox.position.set(dirX * manifoldR, manifoldY, dirZ * manifoldR);
+      manifoldBox.rotation.y = -angle + Math.PI / 2;
+      nodeManifoldGroup.add(manifoldBox);
+
+      const manifoldTrim = new THREE.Mesh(
+        new THREE.BoxGeometry(boxW + 0.04, 0.065, 0.38),
+        brushedAlumMat
+      );
+      manifoldTrim.position.set(dirX * manifoldR, manifoldY + 0.31, dirZ * manifoldR);
+      manifoldTrim.rotation.y = -angle + Math.PI / 2;
+      nodeManifoldGroup.add(manifoldTrim);
+
+      for (const ry of rowOffsets) {
+        for (const cx of colOffsets) {
+          if (sockets.length >= portsPerNode) break;
+          const pt = new THREE.Vector3(
+            dirX * (manifoldR + 0.18) + sideX * cx,
+            manifoldY + ry,
+            dirZ * (manifoldR + 0.18) + sideZ * cx
+          );
+          sockets.push(pt);
+
+          const ferrule = new THREE.Mesh(
+            new THREE.CylinderGeometry(0.052, 0.066, 0.16, 8),
+            brushedAlumMat
+          );
+          ferrule.position.copy(pt);
+          ferrule.lookAt(pt.x + dirX * 2, pt.y, pt.z + dirZ * 2);
+          ferrule.rotateX(Math.PI / 2);
+          nodeManifoldGroup.add(ferrule);
+        }
+      }
+      return sockets;
+    });
+
+    return perNodePortSockets;
+== cable pairing

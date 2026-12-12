@@ -1,0 +1,38 @@
+== topology triggers
+113:  private topologyListeners = new Set<(nodes: ServerNodeState[]) => void>();
+136:  public onTopologyChange(cb: (nodes: ServerNodeState[]) => void): () => void {
+137:    this.topologyListeners.add(cb);
+139:      this.topologyListeners.delete(cb);
+249:        const angle = (index / Math.max(1, count)) * Math.PI * 2 - Math.PI / 2;
+268:          angle,
+285:      this.topologyListeners.forEach((cb) => cb(this.nodes));
+648:    this.topologyListeners.clear();
+== physics update pinning
+73:  startAnchor: THREE.Vector3;
+74:  endAnchor: THREE.Vector3;
+824:      startAnchor: start.clone(),
+825:      endAnchor: end.clone(),
+1103:  public update(dt: number, elapsed: number) {
+1104:    const clampedDt = Math.min(dt, 0.033);
+1187:      const sx = cable.startAnchor.x;
+1188:      const sy = cable.startAnchor.y;
+1189:      const sz = cable.startAnchor.z;
+1190:      const ex = cable.endAnchor.x;
+1191:      const ey = cable.endAnchor.y;
+1192:      const ez = cable.endAnchor.z;
+== controller cable update call
+641:    this.scene.add(this.cablePhysics.group);
+776:    this.scene.remove(this.cablePhysics.group);
+777:    this.cablePhysics.dispose();
+787:    this.cablePhysics.setRoomLightLevel(this.roomLightLevel, _bgCurrent.getHex());
+788:    this.scene.add(this.cablePhysics.group);
+1273:      const touch = this.cablePhysics.applyPointerInteraction(
+1446:    const touch = this.cablePhysics.applyPointerInteraction(
+1506:        const touch = this.cablePhysics.applyPointerInteraction(
+2139:    this.sim.setActiveVisualAgents(this.cablePhysics.getCableCount());
+2142:      this.cablePhysics.applyShockwaveImpulse(0.14);
+2154:      this.cablePhysics.triggerNetworkDispatch(
+2227:    this.cablePhysics.setRoomLightLevel(lv, _bgCurrent.getHex());
+2233:      this.cablePhysics.syncNodeStates(
+2238:      this.cablePhysics.update(dt, this.elapsed);
+2622:    this.cablePhysics.dispose();

@@ -72,6 +72,10 @@ interface VerletCable {
   radius: number;
   startAnchor: THREE.Vector3;
   endAnchor: THREE.Vector3;
+  /** Clean dressed shape the cable was laid in; physics always springs back to it. */
+  restPos: Float32Array;
+  /** How strongly (per second) the cable returns to restPos. */
+  restPull: number;
   restSegLen: number;
   gravity: number;
   damping: number;
@@ -823,11 +827,13 @@ export class CablePhysicsSystem {
       radius,
       startAnchor: start.clone(),
       endAnchor: end.clone(),
+      restPos: pos.slice(),
+      restPull: kind === 'node-link' || kind === 'node-ring' ? 3.2 : 1.4,
       restSegLen,
       gravity: kind === 'roof-ingress' ? -18.5 : -21.5,
       damping: 0.935,
       swayPhase: id * 0.61,
-      swayAmp: kind === 'roof-ingress' ? 0.13 : kind === 'roof-rafter' ? 0.15 : 0.08,
+      swayAmp: kind === 'roof-ingress' ? 0.05 : kind === 'roof-rafter' ? 0.06 : 0.02,
       twistTurns: 3.2 + (id % 3) * 0.75,
       pos,
       prev,
@@ -1182,6 +1188,17 @@ export class CablePhysicsSystem {
         pos[i3] = nx;
         pos[i3 + 1] = ny;
         pos[i3 + 2] = nz;
+      }
+
+      // Spring every interior particle back toward the dressed rest shape, so a drag,
+      // pluck or shockwave never leaves a trunk lying across the room at random.
+      const rest = cable.restPos;
+      const pull = Math.min(1, cable.restPull * dt);
+      for (let i = 1; i < lastIdx; i++) {
+        const i3 = i * 3;
+        pos[i3] += (rest[i3] - pos[i3]) * pull;
+        pos[i3 + 1] += (rest[i3 + 1] - pos[i3 + 1]) * pull;
+        pos[i3 + 2] += (rest[i3 + 2] - pos[i3 + 2]) * pull;
       }
 
       const sx = cable.startAnchor.x;

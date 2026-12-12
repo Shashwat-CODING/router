@@ -1,0 +1,435 @@
+== dock stats
+184:  const isDisconnected = summary.connectionStatus !== 'live';
+264:                    Load <AnimatedCounter value={summary.coreLoad} suffix="%" /> ·{' '}
+265:                    <AnimatedCounter value={summary.requests1m} suffix="/1m" /> · Q:
+266:                    <AnimatedCounter value={summary.totalInQueue} />
+274:                    <AnimatedCounter value={dbSummary.qps} suffix=" QPS" /> · P99{' '}
+275:                    <AnimatedCounter value={dbSummary.p99LatencyMs} decimals={1} suffix="ms" /> ·{' '}
+276:                    <AnimatedCounter value={dbSummary.coolantTempC} decimals={1} suffix="°C" />
+366:                  Nodes ({summary.onlineNodes}/{summary.totalNodes})
+730:                    <span className="mr-1.5 text-muted-foreground/75">REQ/1M</span>
+732:                      value={summary.requests1m}
+737:                    <span className="mr-1.5 text-muted-foreground/75">TOTAL</span>
+739:                      value={summary.requestsTotal}
+744:                    <span className="mr-1.5 text-muted-foreground/75">QUEUE</span>
+746:                      value={summary.totalInQueue}
+751:                    <span className="mr-1.5 text-muted-foreground/75">LOAD</span>
+753:                      value={summary.coreLoad}
+757:                        summary.spikeActive || summary.coreLoad >= 82
+759:                          : summary.coreLoad >= 58
+765:                  {summary.spikeActive && (
+786:                      LIVE · swarm.kouzu.in
+== dock props
+53:interface BottomControlDockProps {
+54-  controls: SimControlState;
+55-  nodes: ServerNodeState[];
+56-  summary: RouterSummary;
+57-  dbSummary?: DbClusterSummary;
+58-  dbShards?: DbShardNodeState[];
+59-  selectedId: string | null;
+60-  collapsed: boolean;
+61-  handStatus: HandTrackingStatus;
+62-  pointerLocked: boolean;
+63-  showJoystick: boolean;
+64-  onToggleCollapse: () => void;
+65-  onToggleHandControl: () => void;
+66-  onToggleRoomLights: () => void;
+67-  onToggleFanRgb: () => void;
+68-  onFocusSwitchboard: () => void;
+69-  onResetView: () => void;
+70-  onReconnect: () => void;
+71-  onToggleAutoOrbit: () => void;
+72-  onToggleSound: () => void;
+73-  onToggleAudioChannel: (key: keyof AudioChannelConfig) => void;
+74-  onSelectCameraMode: (mode: CameraMode) => void;
+75-  onTogglePointerLock: () => void;
+76-  onToggleJoystick: () => void;
+77-  /** Opens the Main Office panel (cache / database / router desks). */
+78-  onOpenOffice: () => void;
+79-  onOpenHelp: () => void;
+80-  onSelectCameraPreset: (preset: CameraPreset) => void;
+81-  onSelectEntity: (id: string | null) => void;
+82-  onFocusEntity: (id: string) => void;
+83-  onOpenScreen: (id: string) => void;
+== office activity push
+219:      activity: this.activity.map((a) => ({ ...a })),
+272:    } else if (roll % 3 === 0 && this.activity.length > 0) {
+274:      targetId = this.activity[0].recordId;
+319:    this.activitySeq += 1;
+320:    this.activity.unshift({
+321:      id: `ACT-${String(this.activitySeq).padStart(6, '0')}`,
+328:    if (this.activity.length > MAX_ACTIVITY) {
+329:      this.activity.length = MAX_ACTIVITY;
+== panel log block
+                                    void runLookup(rec.id);
+                                  }}
+                                >
+                                  Query
+                                </Button>
+                              </TableCell>
+                            </TableRow>
+                          ))}
+                        </TableBody>
+                      </Table>
+                    </div>
+                  </ScrollArea>
+                </div>
+
+                <div>
+                  <div className={`${LABEL} mb-1.5`}>Optical bus query log</div>
+                  <ScrollArea className="h-60 rounded-lg border border-white/10 p-2">
+                    <ul className="flex flex-col gap-1">
+                      {activity.length === 0 && (
+                        <li className="px-1 py-2 text-[12px] text-muted-foreground">
+                          No queries yet.
+                        </li>
+                      )}
+                      {activity.map((entry) => (
+                        <li
+                          key={entry.id}
+                          className="flex items-center justify-between gap-2 rounded-md px-1.5 py-1 text-[12px] odd:bg-white/[0.02]"
+                        >
+                          <span className={`${NUM} text-muted-foreground`}>
+                            {formatClock(entry.at)}
+                          </span>
+                          <span className={`${NUM} flex-1 truncate text-foreground`}>
+                            {entry.recordId}
+                          </span>
+                          <span
+                            className={cn(
+                              'font-mono text-xs font-semibold',
+                              entry.result === 'HIT'
+                                ? 'text-emerald-400'
+                                : entry.result === 'MISS_DB_HIT'
+                                  ? 'text-amber-300'
+                                  : 'text-rose-400'
+                            )}
+                          >
+                            {entry.result === 'HIT'
+                              ? 'L1 HIT'
+                              : entry.result === 'MISS_DB_HIT'
+                                ? 'DB VAULT'
+                                : 'MISS'}
+                          </span>
+                        </li>
+                      ))}
+                    </ul>
+                  </ScrollArea>
+                </div>
+              </div>
+            </TabsPanel>
+
+            {/* --------------------------------------------------------------- Router */}
+            <TabsPanel value="router" className="px-4 py-4 sm:px-6">
+              <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+== cable build for nodes
+  }
+
+  public setRoomLightLevel(level: number, fogHex: number) {
+    this.outerMat.uniforms.uRoomLightLevel.value = level;
+    (this.outerMat.uniforms.uFogColor.value as THREE.Color).setHex(fogHex);
+    (this.innerMat.uniforms.uFogColor.value as THREE.Color).setHex(fogHex);
+  }
+
+  private addCable(
+    kind: CableKind,
+    nodeIndex: number,
+    start: THREE.Vector3,
+    end: THREE.Vector3,
+    radius: number,
+    slackFactor: number,
+    jacketHex: number,
+    initialPulseHex: number,
+    baseGlow: number
+  ): number {
+    const id = this.cables.length;
+    const pos = new Float32Array(PARTICLES_PER_CABLE * 3);
+    const prev = new Float32Array(PARTICLES_PER_CABLE * 3);
+
+    const spanDist = start.distanceTo(end);
+    const totalLen =
+      kind === 'roof-ingress'
+        ? spanDist * slackFactor
+        : Math.max(spanDist * slackFactor, spanDist + 0.16);
+    const restSegLen = totalLen / SEGMENTS_PER_CABLE;
+
+    // For nearly vertical ceiling umbilicals, do NOT subtract vertical sag (that kinks the bottom!);
+    // instead give them a gentle, disciplined outward bow so inner & outer rows stay cleanly separated!
+    const sagDepth =
+      kind === 'roof-ingress'
+        ? 0.0
+        : Math.min(1.5, Math.max(0.22, (totalLen - spanDist) * 1.12));
+    const startRad = Math.hypot(start.x, start.z);
+    const lateralBulge =
+      kind === 'roof-ingress' ? (startRad > 2.42 ? 0.28 : 0.09) : 0;
+    const radialOutX = start.x === 0 && start.z === 0 ? 1 : start.x;
+    const radialOutZ = start.z;
+    const radialLen = Math.hypot(radialOutX, radialOutZ) || 1;
+
+    for (let i = 0; i < PARTICLES_PER_CABLE; i++) {
+      const t = U_TABLE[i];
+      const arch = 4.0 * t * (1.0 - t);
+      const x =
+        THREE.MathUtils.lerp(start.x, end.x, t) +
+        (radialOutX / radialLen) * lateralBulge * arch;
+      const y = THREE.MathUtils.lerp(start.y, end.y, t) - sagDepth * arch;
+      const z =
+        THREE.MathUtils.lerp(start.z, end.z, t) +
+        (radialOutZ / radialLen) * lateralBulge * arch;
+
+      pos[i * 3] = x;
+      pos[i * 3 + 1] = Math.max(0.2, y);
+      pos[i * 3 + 2] = z;
+      prev[i * 3] = pos[i * 3];
+      prev[i * 3 + 1] = pos[i * 3 + 1];
+      prev[i * 3 + 2] = pos[i * 3 + 2];
+    }
+
+    const pulses = new Float32Array(MAX_PULSES_PER_CABLE).fill(-1);
+    const pulseSpeeds = new Float32Array(MAX_PULSES_PER_CABLE).fill(1.0);
+    const pulseStrength = new Float32Array(MAX_PULSES_PER_CABLE).fill(1.0);
+    const pulseStrand = new Int8Array(MAX_PULSES_PER_CABLE).fill(0);
+
+    pulses[0] = (id * 0.19) % 1;
+    pulseSpeeds[0] = 0.72 + (id % 4) * 0.12;
+    pulseStrength[0] = 1.25;
+    pulseStrand[0] = id % INNER_STRANDS_PER_CABLE;
+
+    if (id % 2 === 0) {
+      pulses[1] = (id * 0.37 + 0.5) % 1;
+      pulseSpeeds[1] = 0.68 + (id % 3) * 0.1;
+      pulseStrength[1] = 1.05;
+      pulseStrand[1] = (id + 1) % INNER_STRANDS_PER_CABLE;
+    }
+
+    this.cables.push({
+      id,
+      kind,
+      nodeIndex,
+      radius,
+      startAnchor: start.clone(),
+      endAnchor: end.clone(),
+      restSegLen,
+      gravity: kind === 'roof-ingress' ? -18.5 : -21.5,
+      damping: 0.935,
+      swayPhase: id * 0.61,
+      swayAmp: kind === 'roof-ingress' ? 0.13 : kind === 'roof-rafter' ? 0.15 : 0.08,
+== perNodePortSockets build
+32-  selectRing: THREE.Mesh;
+33-  crownRoofSockets: THREE.Vector3[];
+34-  crownOuterSockets: THREE.Vector3[];
+35:  perNodePortSockets: THREE.Vector3[][];
+36-  rebuildNodeManifolds: (
+37-    nodeAngles: number[],
+38-    portsPerNode: number
+39-  ) => THREE.Vector3[][];
+40-  update: (
+41-    dt: number,
+42-    elapsed: number,
+43-    coreLoad: number,
+44-    spikeIntensity: number,
+45-    isHovered: boolean,
+46-    isSelected: boolean,
+47-    fanRgbOn: boolean
+--
+1019-  nodeManifoldGroup.name = 'main_server_node_manifolds';
+1020-  group.add(nodeManifoldGroup);
+1021-
+1022:  let perNodePortSockets: THREE.Vector3[][] = [];
+1023-
+1024-  const rebuildNodeManifolds = (
+1025-    angles: number[],
+1026-    portsPerNode: number
+1027-  ): THREE.Vector3[][] => {
+1028-    while (nodeManifoldGroup.children.length > 0) {
+1029-      const child = nodeManifoldGroup.children[0];
+1030-      nodeManifoldGroup.remove(child);
+1031-      child.traverse((obj) => {
+1032-        if (obj instanceof THREE.Mesh) {
+1033-          obj.geometry?.dispose();
+1034-        }
+--
+1044-    }
+1045-    const rowOffsets = [0.14, -0.14];
+1046-
+1047:    perNodePortSockets = angles.map((angle) => {
+1048-      const sockets: THREE.Vector3[] = [];
+1049-      const dirX = Math.cos(angle);
+1050-      const dirZ = Math.sin(angle);
+1051-      const sideX = -dirZ;
+1052-      const sideZ = dirX;
+1053-
+1054-      const manifoldY = baseY + 5.72;
+1055-      const manifoldR = 2.52;
+1056-      const manifoldBox = new THREE.Mesh(
+1057-        new THREE.BoxGeometry(boxW, 0.62, 0.34),
+1058-        chassisCharcoalMat
+1059-      );
+--
+1092-      return sockets;
+1093-    });
+1094-
+1095:    return perNodePortSockets;
+1096-  };
+1097-
+1098-  rebuildNodeManifolds(nodeAngles, computePortsPerNode(nodeAngles.length));
+1099-
+1100-  // Floor Selection Rings & Hit Proxy
+== rack portSockets
+67-  fans: THREE.Object3D[];
+68-  hoverRing: THREE.Mesh;
+69-  selectRing: THREE.Mesh;
+70:  portSockets: THREE.Vector3[];
+71-  pulseBoost: number;
+72-  update: (
+73-    dt: number,
+74-    elapsed: number,
+75-    state: ServerNodeState,
+76-    isHovered: boolean,
+77-    isSelected: boolean,
+78-    fanRgbOn: boolean
+79-  ) => void;
+80-  updateScreen: (state: ServerNodeState, recentLogs: RequestLogEntry[]) => void;
+--
+1888-    }
+1889-  }
+1890-
+1891:  const portSockets: THREE.Vector3[] = localSockets.map(([lx, ly, lz]) => {
+1892-    const ferrule = new THREE.Mesh(
+1893-      new THREE.CylinderGeometry(0.05, 0.062, 0.14, 8),
+1894-      brushedAlumMat
+1895-    );
+1896-    ferrule.position.set(lx, ly, lz - 0.03);
+1897-    ferrule.rotation.x = Math.PI / 2;
+1898-    group.add(ferrule);
+1899-
+1900-    const worldPt = new THREE.Vector3(lx, ly, lz);
+1901-    worldPt.applyMatrix4(group.matrixWorld);
+--
+2123-    fans,
+2124-    hoverRing,
+2125-    selectRing,
+2126:    portSockets,
+2127-    pulseBoost: 0,
+2128-    updateScreen,
+2129-    dispose: () => {
+2130-      nodeScreen.texture.dispose();
+2131-    },
+2132-    update: (dt, elapsed, state, isHovered, isSelected, fanRgbOn) => {
+2133-      rig.pulseBoost = Math.max(0, rig.pulseBoost - dt * 2.6);
+2134-
+2135-      computeLoadRgbColor(state.load, state.online, _rgbTarget);
+2136-      const targetRpm = !state.online ? 0.0 : 5.0 + (state.load / 100) * 12.5;
+== controller 625-660, 725-800
+      initialRingR
+    );
+    this.scene.add(this.mainOfficeRig.group);
+
+    this.refreshPickables();
+
+    // 8. Build Heavy Dual-Layer Fiber-Optic Physics Cables
+    this.cablePhysics = new CablePhysicsSystem(
+      this.bunkerRig.ceilingHubAnchors,
+      this.bunkerRig.ceilingOuterAnchors,
+      this.mainServer.crownRoofSockets,
+      this.mainServer.crownOuterSockets,
+      this.mainServer.perNodePortSockets,
+      this.nodeRacks.map((r) => r.portSockets),
+      this.textures
+    );
+    this.scene.add(this.cablePhysics.group);
+
+    // Automatically rebuild 3D racks, cooling pipes, manifolds & fiber cables whenever real Swarm instance list changes!
+    this.unsubTopology = this.sim.onTopologyChange((liveNodes) => {
+      this.rebuildNodeTopology(liveNodes);
+    });
+
+    // 9. Targeting Laser Link Line
+    this.targetBeamPositions = new Float32Array(24 * 3);
+    const beamGeo = new THREE.BufferGeometry();
+    beamGeo.setAttribute(
+      'position',
+      new THREE.BufferAttribute(this.targetBeamPositions, 3)
+    );
+    this.targetBeamMat = new THREE.LineBasicMaterial({
+      color: 0x38bdf8,
+      transparent: true,
+      opacity: 0,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+  private rebuildNodeTopology(liveNodes: ServerNodeState[]) {
+    if (this.disposed) return;
+
+    const nodeAngles = liveNodes.map((n) => n.angle);
+    const ringRadius = computeNodeRingRadius(liveNodes.length);
+    const portsPerNode = computePortsPerNode(liveNodes.length);
+
+    // 1. Rebuild floor grates, mounting pads & twin liquid-cooling pipes
+    this.bunkerRig.rebuildNodeFloorRig(nodeAngles, ringRadius);
+    // The vault runners walk a ring around the racks, so their route has to grow with it.
+    this.officeRingRadius = ringRadius;
+    this.mainOfficeRig.setNodeRingRadius(ringRadius);
+
+    // 2. Rebuild Main Server node patch manifolds
+    const mainNodePorts = this.mainServer.rebuildNodeManifolds(
+      nodeAngles,
+      portsPerNode
+    );
+
+    // 3. Dispose & remove previous racks, spawn exact real Swarm instance racks!
+    for (const oldRack of this.nodeRacks) {
+      this.scene.remove(oldRack.group);
+      oldRack.dispose();
+      oldRack.group.traverse((obj) => {
+        if (obj instanceof THREE.Mesh) {
+          obj.geometry?.dispose();
+          if (Array.isArray(obj.material)) {
+            obj.material.forEach((m) => m.dispose());
+          } else if (obj.material) {
+            obj.material.dispose();
+          }
+        }
+      });
+    }
+
+    this.nodeRacks = liveNodes.map((node, idx) => {
+      const rack = buildServerNodeRack(
+        node,
+        idx,
+        this.textures,
+        ringRadius,
+        portsPerNode
+      );
+      this.scene.add(rack.group);
+      return rack;
+    });
+
+    this.crewAndRobotsRig.syncRingTopology(nodeAngles, ringRadius);
+    this.refreshPickables();
+
+    // 4. Rebuild full dual-layer fiber-optic cable harness matching the exact real sockets!
+    this.scene.remove(this.cablePhysics.group);
+    this.cablePhysics.dispose();
+    this.cablePhysics = new CablePhysicsSystem(
+      this.bunkerRig.ceilingHubAnchors,
+      this.bunkerRig.ceilingOuterAnchors,
+      this.mainServer.crownRoofSockets,
+      this.mainServer.crownOuterSockets,
+      mainNodePorts,
+      this.nodeRacks.map((r) => r.portSockets),
+      this.textures
+    );
+    this.cablePhysics.setRoomLightLevel(this.roomLightLevel, _bgCurrent.getHex());
+    this.scene.add(this.cablePhysics.group);
+    this.lastScreenUpdate = 0; // Immediately refresh all 3D LCD screens
+  }
+
+  public setAutoOrbit(enabled: boolean) {
+    this.autoOrbit = enabled;
+    if (enabled && this.cameraMode === 'fpp') {
+      this.setCameraMode('orbit');
+    }
+  }
+
+  public setCameraMode(mode: CameraMode) {
+    if (this.cameraMode === mode) return;

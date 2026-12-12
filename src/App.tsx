@@ -18,6 +18,11 @@ import { DummyRecordsDataSource } from './engine/data/RecordsDataSource';
 import {
   KOUZU_METRICS_BASE_URL,
   KouzuMetricsClient,
+  buildHouseLogEntry,
+  HOUSE_LOG_MAX,
+  type HouseLogEntry,
+  type KouzuMetricsSnapshot,
+  type KouzuMetricsStatus,
   metricsToCacheStats,
   metricsToDatabaseStats,
   metricsToDbPayload,
@@ -132,6 +137,9 @@ export default function App() {
     officeRef.current!.getSnapshot()
   );
   const [officeRecords, setOfficeRecords] = useState<OfficeRecord[]>([]);
+  const [liveMetrics, setLiveMetricsState] = useState<KouzuMetricsSnapshot | null>(null);
+  const [houseLog, setHouseLog] = useState<HouseLogEntry[]>([]);
+  const [metricsStatus, setMetricsStatus] = useState<KouzuMetricsStatus>('connecting');
   // Deep link: ?office=1 opens the Main Office straight away (handy for sharing the console).
   const [officeOpen, setOfficeOpen] = useState(() => {
     if (typeof window === 'undefined') return false;
@@ -237,12 +245,24 @@ export default function App() {
     // Real-time aggregate metrics (data.kouzu.in): PostgreSQL -> DB vault, server cache +
     // DB counters -> Main Office main server & cache screens. WebSocket push, REST fallback.
     const metrics = new KouzuMetricsClient();
+    let houseSeq = 0;
     const unsubMetrics = metrics.onSnapshot((snap, prev) => {
       dbEngine.ingestLiveMetrics(metricsToDbPayload(snap, prev), KOUZU_METRICS_BASE_URL);
       office.setLiveMetrics(metricsToCacheStats(snap), metricsToDatabaseStats(snap));
+      setLiveMetricsState(snap);
+      const entry = buildHouseLogEntry(snap, prev, ++houseSeq);
+      setHouseLog((log) => [entry, ...log].slice(0, HOUSE_LOG_MAX));
     });
     const unsubMetricsStatus = metrics.onStatus((status) => {
+      setMetricsStatus(status);
       if (status === 'offline') {
+        const offlineEntry: HouseLogEntry = {
+          id: `H-${String(++houseSeq).padStart(5, '0')}`,
+          time: new Date().toISOString(),
+          level: 'warn',
+          text: 'Metrics stream unreachable · retrying',
+        };
+        setHouseLog((log) => [offlineEntry, ...log].slice(0, HOUSE_LOG_MAX));
         dbEngine.markLiveMetricsDown('data.kouzu.in metrics unreachable - showing simulated values.');
         office.setLiveMetrics(null, null);
       }
@@ -822,6 +842,9 @@ export default function App() {
         )}
 
         <BottomControlDock
+          liveMetrics={liveMetrics}
+          houseLog={houseLog}
+          metricsStatus={metricsStatus}
           controls={controls}
           nodes={nodes}
           summary={summary}

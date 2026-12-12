@@ -453,3 +453,68 @@ export class KouzuMetricsClient {
     }
   }
 }
+
+// ---------------------------------------------------------------------------
+// HOUSE LOG: one readable line per real snapshot (what happened in the last second)
+// ---------------------------------------------------------------------------
+
+export interface HouseLogEntry {
+  id: string;
+  /** ISO timestamp of the snapshot the line describes. */
+  time: string;
+  level: 'info' | 'warn' | 'error';
+  text: string;
+}
+
+/** How many house log lines the UI keeps. */
+export const HOUSE_LOG_MAX = 60;
+
+const grew = (now: number, before: number): number => Math.max(0, now - before);
+const plural = (n: number, one: string, many: string): string => `${n} ${n === 1 ? one : many}`;
+
+/**
+ * Describe one snapshot. With a previous snapshot it reports the real counter deltas
+ * (requests, cache hits/misses, DB queries, 5xx, DB errors, slow queries); for the first
+ * snapshot it reports the connection and current rates.
+ */
+export function buildHouseLogEntry(
+  snap: KouzuMetricsSnapshot,
+  prev: KouzuMetricsSnapshot | null,
+  seq: number
+): HouseLogEntry {
+  const id = `H-${String(seq).padStart(5, '0')}`;
+  const time = snap.time;
+
+  if (!prev) {
+    return {
+      id,
+      time,
+      level: snap.database.connected ? 'info' : 'warn',
+      text: `Stream connected · ${snap.requests.perSec.toFixed(1)} req/s · cache ${snap.cache.hitRatePct.toFixed(1)}% hit · DB ${snap.database.connected ? 'connected' : 'disconnected'}`,
+    };
+  }
+
+  if (snap.requests.handledSinceBoot < prev.requests.handledSinceBoot) {
+    return { id, time, level: 'warn', text: `Server restarted · uptime ${snap.uptimeSec}s` };
+  }
+
+  const req = grew(snap.requests.handledSinceBoot, prev.requests.handledSinceBoot);
+  const hits = grew(snap.cache.hits, prev.cache.hits);
+  const misses = grew(snap.cache.misses, prev.cache.misses);
+  const queries = grew(snap.database.queries, prev.database.queries);
+  const e5xx = grew(snap.requests.status['5xx'], prev.requests.status['5xx']);
+  const dbErrors = grew(snap.database.errors, prev.database.errors);
+  const slow = grew(snap.database.slowOver500ms, prev.database.slowOver500ms);
+
+  const parts = [
+    plural(req, 'request', 'requests'),
+    `${hits} hit / ${misses} miss`,
+    plural(queries, 'DB query', 'DB queries'),
+  ];
+  if (e5xx > 0) parts.push(plural(e5xx, '5xx error', '5xx errors'));
+  if (dbErrors > 0) parts.push(plural(dbErrors, 'DB error', 'DB errors'));
+  if (slow > 0) parts.push(plural(slow, 'slow query', 'slow queries'));
+
+  const level: HouseLogEntry['level'] = e5xx > 0 || dbErrors > 0 ? 'error' : slow > 0 ? 'warn' : 'info';
+  return { id, time, level, text: parts.join(' · ') };
+}

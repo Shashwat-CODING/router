@@ -39,6 +39,13 @@ import {
   ZapFill,
 } from './ui/filled-icons';
 import { Kbd } from './ui/kbd';
+import { ActivityFill } from './ui/filled-icons';
+import { LiveMetricsPanel } from './LiveMetricsPanel';
+import type {
+  HouseLogEntry,
+  KouzuMetricsSnapshot,
+  KouzuMetricsStatus,
+} from '../engine/data/KouzuMetrics';
 import { Progress } from './ui/progress';
 import { ScrollArea } from './ui/scroll-area';
 import { Separator } from './ui/separator';
@@ -48,7 +55,7 @@ import { Toggle } from './ui/toggle';
 import { ToggleGroup, ToggleGroupItem } from './ui/toggle-group';
 import { Tooltip, TooltipPopup, TooltipTrigger } from './ui/tooltip';
 
-type DockTab = 'view' | 'nodes' | 'audio';
+type DockTab = 'live' | 'view' | 'nodes' | 'audio';
 
 interface BottomControlDockProps {
   controls: SimControlState;
@@ -56,6 +63,10 @@ interface BottomControlDockProps {
   summary: RouterSummary;
   dbSummary?: DbClusterSummary;
   dbShards?: DbShardNodeState[];
+  /** Real metrics snapshot from data.kouzu.in (null until the first one arrives). */
+  liveMetrics?: KouzuMetricsSnapshot | null;
+  houseLog?: HouseLogEntry[];
+  metricsStatus?: KouzuMetricsStatus;
   selectedId: string | null;
   collapsed: boolean;
   handStatus: HandTrackingStatus;
@@ -136,6 +147,9 @@ export function BottomControlDock({
   summary,
   dbSummary,
   dbShards,
+  liveMetrics,
+  houseLog,
+  metricsStatus,
   selectedId,
   collapsed,
   handStatus,
@@ -161,7 +175,7 @@ export function BottomControlDock({
   onFocusEntity,
   onOpenScreen,
 }: BottomControlDockProps) {
-  const [activeTab, setActiveTab] = useState<DockTab>('view');
+  const [activeTab, setActiveTab] = useState<DockTab>('live');
 
   const isRouterSelected = selectedId === 'router';
   const isDbClusterSelected = selectedId === 'db-cluster';
@@ -348,7 +362,7 @@ export function BottomControlDock({
         <Tabs
           value={activeTab}
           onValueChange={(next) => {
-            if (next === 'view' || next === 'nodes' || next === 'audio') {
+            if (next === 'live' || next === 'view' || next === 'nodes' || next === 'audio') {
               setActiveTab(next);
             }
           }}
@@ -356,6 +370,10 @@ export function BottomControlDock({
           {/* Single-Row Header: Animated Filled coss Tabs + Solid Quick Controls */}
           <div className="flex items-center justify-between gap-2 border-b border-white/8 px-2.5 py-1.5">
             <TabsList aria-label="Control sections">
+              <TabsTab value="live">
+                <ActivityFill className="size-3" />
+                <span>Live</span>
+              </TabsTab>
               <TabsTab value="view">
                 <SlidersFill className="size-3" />
                 <span>View</span>
@@ -789,6 +807,15 @@ export function BottomControlDock({
                 </div>
               </div>
             </div>
+          </TabsPanel>
+
+          {/* Tab 0: Real data.kouzu.in metrics + house log */}
+          <TabsPanel value="live" className="px-3 py-2.5">
+            <LiveMetricsPanel
+              metrics={liveMetrics ?? null}
+              log={houseLog ?? []}
+              status={metricsStatus ?? 'connecting'}
+            />
           </TabsPanel>
 
           {/* Tab 2: Live Cluster Nodes */}

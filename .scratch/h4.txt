@@ -1,0 +1,135 @@
+== ctor
+402:  constructor(
+403-    ceilingHubAnchors: THREE.Vector3[],
+404-    ceilingOuterAnchors: THREE.Vector3[],
+405-    mainCrownRoofSockets: THREE.Vector3[],
+406-    mainCrownOuterSockets: THREE.Vector3[],
+407-    mainPerNodeSockets: THREE.Vector3[][],
+408-    nodeRackSockets: THREE.Vector3[][],
+409-    textures: BunkerTextureSet
+410-  ) {
+411-    this.group = new THREE.Group();
+412-    this.group.name = 'cable_physics_system';
+413-
+414-    // 1. 64 Managed Vertical Ceiling-Hub Heavy Armored Fiber-Optic Umbilicals (8 octa-trunk bays!)
+415-    const roofCount = Math.min(ceilingHubAnchors.length, mainCrownRoofSockets.length);
+416-    for (let i = 0; i < roofCount; i++) {
+417-      const slotInBay = i % 8;
+418-      const isOuterRow = slotInBay >= 4;
+419-      // Tight, disciplined vertical slack so vertical umbilicals never kink or flop sideways into tangles!
+420-      const slack = isOuterRow ? 1.012 + (slotInBay % 2) * 0.005 : 1.005 + (slotInBay % 2) * 0.004;
+421-      const radius = slotInBay % 4 === 1 || slotInBay % 4 === 2 ? 0.072 : 0.062;
+422-      const jacketHex = i % 3 === 0 ? 0x090c11 : i % 3 === 1 ? 0x0f141c : 0x141a23;
+423-      const idx = this.addCable(
+424-        'roof-ingress',
+425-        -1,
+426-        ceilingHubAnchors[i],
+427-        mainCrownRoofSockets[i],
+428-        radius,
+429-        slack,
+430-        jacketHex,
+431-        0x38bdf8,
+432-        0.18
+433-      );
+434-      this.roofCableIndices.push(idx);
+435-    }
+436-
+437-    // 2. 32 Managed Overhead Girder Swooping Armored Fiber-Optic Backbone Drops (8 girders × 4 parallel ribbons!)
+438-    const outerCount = Math.min(ceilingOuterAnchors.length, mainCrownOuterSockets.length);
+439-    for (let i = 0; i < outerCount; i++) {
+440-      const tier = i % 4;
+441-      // Smoothly graduated catenary slack across the 4 radial takeoff tiers so all 4 cables form a parallel waterfall!
+442-      const slack = 1.045 + tier * 0.015;
+443-      const radius = tier === 0 || tier === 3 ? 0.074 : 0.064;
+444-      const jacketHex = tier % 2 === 0 ? 0x0a0d13 : 0x121720;
+445-      const idx = this.addCable(
+446-        'roof-rafter',
+447-        -1,
+448-        ceilingOuterAnchors[i],
+449-        mainCrownOuterSockets[i],
+450-        radius,
+451-        slack,
+452-        jacketHex,
+453-        tier < 2 ? 0x38bdf8 : 0xf59e0b,
+454-        0.16
+455-      );
+456-      this.roofCableIndices.push(idx);
+457-    }
+458-
+459-    // 3. Heavy Armored Fiber-Optic Main-Server-to-Node Trunks (adapts cleanly to any real Swarm instance count!)
+460-    const nodeCount = Math.min(mainPerNodeSockets.length, nodeRackSockets.length);
+461-    for (let n = 0; n < nodeCount; n++) {
+462-      this.nodeCableLookup[n] = [];
+== rack placement 1460-1490
+
+/**
+ * Builds one of the 7 Enterprise Server Node Racks surrounding the Main Server:
+ * - Clean glossy charcoal + brushed aluminum 42U cabinet
+ * - Properly recessed 3-FAN VERTICAL RGB EXHAUST STACK on the rear door (-Z)
+ * - FLOATING CONNECTED TELEMETRY MONITOR mounted on an articulated aluminum gantry arm
+ *   hovering cleanly above the rack, FACING THE SAME DIRECTION AS THE FANS (-Z),
+ *   with TWO REAL VISIBLE BRAIDED POWER/DATA UMBILICAL CABLES connected to the rack!
+ * - Organized 6-port heavy cable distribution manifold facing the Main Server
+ * - Ultra-detailed 512x340 live engineering telemetry display!
+ */
+export function buildServerNodeRack(
+  node: ServerNodeState,
+  nodeIndex: number,
+  textures: BunkerTextureSet,
+  ringRadius = computeNodeRingRadius(10),
+  portsPerNode = computePortsPerNode(10)
+): ServerNodeRackRig {
+  const group = new THREE.Group();
+  group.name = `server_node_${node.id}`;
+
+  const posX = Math.cos(node.angle) * ringRadius;
+  const posZ = Math.sin(node.angle) * ringRadius;
+  const position = new THREE.Vector3(posX, 0, posZ);
+  group.position.copy(position);
+
+  // +Z faces inward toward Main Server; -Z (the 3-fan exhaust stack & floating screen!) faces outward cleanly!
+  const facingYaw = Math.atan2(-posX, -posZ);
+  group.rotation.y = facingYaw;
+
+  const baseY = 0.14;
+
+  const chassisMat = new THREE.MeshStandardMaterial({
+    color: 0x161a20,
+    roughness: 0.44,
+    metalness: 0.68,
+== rack sockets 1876-1910
+  }
+
+  // Dynamic Organized Heavy-Trunk Fiber Port Sockets (6, 8, or 10 neat 2-row ports matching Main Server!)
+  group.updateMatrixWorld(true);
+  const cols = Math.max(2, Math.ceil(portsPerNode / 2));
+  const spanW = 1.04;
+  const colStep = spanW / Math.max(1, cols - 1);
+  const localSockets: Array<[number, number, number]> = [];
+  for (const ry of [baseY + 4.24, baseY + 4.0]) {
+    for (let c = 0; c < cols; c++) {
+      if (localSockets.length >= portsPerNode) break;
+      localSockets.push([-spanW * 0.5 + c * colStep, ry, 0.79]);
+    }
+  }
+
+  const portSockets: THREE.Vector3[] = localSockets.map(([lx, ly, lz]) => {
+    const ferrule = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.05, 0.062, 0.14, 8),
+      brushedAlumMat
+    );
+    ferrule.position.set(lx, ly, lz - 0.03);
+    ferrule.rotation.x = Math.PI / 2;
+    group.add(ferrule);
+
+    const worldPt = new THREE.Vector3(lx, ly, lz);
+    worldPt.applyMatrix4(group.matrixWorld);
+    return worldPt;
+  });
+
+  const hoverRing = new THREE.Mesh(
+    new THREE.RingGeometry(1.5, 1.66, 24),
+    new THREE.MeshBasicMaterial({
+      color: 0x38bdf8,
+      transparent: true,
+      opacity: 0,
