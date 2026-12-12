@@ -37,8 +37,17 @@ import {
 } from './serverPersonnelAndRobots';
 import {
   CACHE_AISLE_U,
+  buildCacheSpurRoute,
+  buildDeskTrenchRoute,
+  buildWallRiserRoute,
   CACHE_BAY,
   CACHE_DOOR_V,
+  CACHE_SPUR_Y,
+  TRAY_RING_CORNERS,
+  TRAY_WIDTH,
+  TRAY_Y,
+  TRENCH_Y,
+  WALL_RISERS,
   CACHE_SHELF_COLS,
   CACHE_SHELF_SLOT_COUNT,
   CACHE_SHELF_SLOTS,
@@ -1108,11 +1117,14 @@ export function buildMainOffice(
   }
 
   // --- 3B. Lower Octagonal Armored Compute Hull + 4 Giant Recessed RGB Intake Fans (y = 0.82..3.45) ---
+  // Same half-segment yaw as the upper hull (see 3D): puts a FLAT octagon face behind each
+  // cardinal intake bay instead of a corner edge poking through its housing.
   const lowerHull = new THREE.Mesh(
     trackGeo(new THREE.CylinderGeometry(3.16, 3.36, 2.62, 8)),
     serverArmorMat
   );
   lowerHull.position.y = 2.13;
+  lowerHull.rotation.y = Math.PI / 8;
   lowerHull.castShadow = !isSoftwareGl;
   lowerHull.receiveShadow = true;
   heroGroup.add(lowerHull);
@@ -1123,6 +1135,7 @@ export function buildMainOffice(
     brushedGoldMat
   );
   lowerBelt.position.y = 3.44;
+  lowerBelt.rotation.y = Math.PI / 8;
   heroGroup.add(lowerBelt);
 
   // 4 Massive Cardinal Intake Fan Bays (one on each main face: N/S/E/W)
@@ -1356,11 +1369,20 @@ export function buildMainOffice(
   }
 
   // --- 3D. Upper Octagonal Command Hull + 4 LARGE 360° Embedded Live Screens (y = 6.45..9.05) ---
+  //
+  // The hull is an 8-sided cylinder. three.js puts a *corner* of that octagon on the +Z
+  // axis, which is exactly where the 4 cardinal hull screens are mounted — so the corner
+  // edge stood proud of the glass and sliced every screen down the middle. Rotating the
+  // hull (and its trim bands) by half a segment, PI/8, turns a FLAT FACE toward each
+  // screen instead, and that face lies at the apothem (3.32 * cos(PI/8) = 3.07), safely
+  // behind the screen plane. Result: one continuous, uncut display per side.
+  const HULL_FACE_YAW = Math.PI / 8;
   const upperHull = new THREE.Mesh(
     trackGeo(new THREE.CylinderGeometry(3.32, 3.08, 2.58, 8)),
     serverArmorMat
   );
   upperHull.position.y = 7.74;
+  upperHull.rotation.y = HULL_FACE_YAW;
   upperHull.castShadow = !isSoftwareGl;
   upperHull.receiveShadow = true;
   heroGroup.add(upperHull);
@@ -1370,11 +1392,13 @@ export function buildMainOffice(
     brushedGoldMat
   );
   upperGoldBandBot.position.y = 6.48;
+  upperGoldBandBot.rotation.y = HULL_FACE_YAW;
   const upperGoldBandTop = new THREE.Mesh(
     trackGeo(new THREE.CylinderGeometry(3.42, 3.42, 0.16, 8)),
     brushedGoldMat
   );
   upperGoldBandTop.position.y = 9.04;
+  upperGoldBandTop.rotation.y = HULL_FACE_YAW;
   heroGroup.add(upperGoldBandBot, upperGoldBandTop);
 
   // Shared high-DPI canvas texture for all 4 embedded 360° Sovereign Hull Screens
@@ -1397,19 +1421,31 @@ export function buildMainOffice(
     const faceGroup = new THREE.Group();
     faceGroup.rotation.y = (side * Math.PI) / 2;
 
-    const scrBezel = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(2.74, 1.72, 0.22)), obsidianMat);
-    scrBezel.position.set(0, 7.98, 2.98);
+    // Deep obsidian screen tub, seated flat against the (now flat) hull face at z = 3.07.
+    // One continuous bezel surround + one unbroken screen plane in front of it.
+    const scrBezel = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(2.86, 1.84, 0.26)), obsidianMat);
+    scrBezel.position.set(0, 7.98, 3.0);
     faceGroup.add(scrBezel);
 
-    // Champagne-gold inner frame rails around each hull screen
-    const topRail = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(2.8, 0.06, 0.25)), brushedGoldMat);
-    topRail.position.set(0, 8.85, 2.98);
-    const botRail = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(2.8, 0.06, 0.25)), brushedGoldMat);
-    botRail.position.set(0, 7.11, 2.98);
+    // Champagne-gold inner frame rails around each hull screen (clear of the glass)
+    const topRail = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(2.92, 0.07, 0.3)), brushedGoldMat);
+    topRail.position.set(0, 8.93, 3.02);
+    const botRail = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(2.92, 0.07, 0.3)), brushedGoldMat);
+    botRail.position.set(0, 7.03, 3.02);
     faceGroup.add(topRail, botRail);
 
+    // Slim gold side posts completing the frame on all 4 edges
+    for (const px of [-1.46, 1.46]) {
+      const sidePost = new THREE.Mesh(
+        trackGeo(new THREE.BoxGeometry(0.07, 1.98, 0.3)),
+        brushedGoldMat
+      );
+      sidePost.position.set(px, 7.98, 3.02);
+      faceGroup.add(sidePost);
+    }
+
     const scrMesh = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(2.58, 1.56)), heroScreenMat);
-    scrMesh.position.set(0, 7.98, 3.11);
+    scrMesh.position.set(0, 7.98, 3.17);
     scrMesh.name = `office_hero_screen_${side}`;
     scrMesh.userData.screenTarget = 'main-office';
     scrMesh.userData.entityId = MAIN_SERVER_CORE.id;
@@ -1419,7 +1455,7 @@ export function buildMainOffice(
 
     // SFP+ optical transceiver patch panel beneath each screen
     const patchPanel = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(2.48, 0.36, 0.2)), darkSteelMat);
-    patchPanel.position.set(0, 6.84, 2.98);
+    patchPanel.position.set(0, 6.84, 3.0);
     faceGroup.add(patchPanel);
 
     // 6 looped twin fiber jumper wires beneath each screen
@@ -1434,9 +1470,9 @@ export function buildMainOffice(
           -lx * Math.sin(rotY) + lz * Math.cos(rotY)
         );
       const curve = new THREE.CatmullRomCurve3([
-        rotPt(xA, 6.84, 3.08),
-        rotPt((xA + xB) * 0.5, 6.62 - (j % 2) * 0.08, 3.28),
-        rotPt(xB, 6.84, 3.08),
+        rotPt(xA, 6.84, 3.12),
+        rotPt((xA + xB) * 0.5, 6.62 - (j % 2) * 0.08, 3.32),
+        rotPt(xB, 6.84, 3.12),
       ]);
       jumperGeoList.push(new THREE.TubeGeometry(curve, 10, 0.018, 6, false));
     }
@@ -1450,6 +1486,160 @@ export function buildMainOffice(
       heroGroup.add(new THREE.Mesh(trackGeo(mergedJumpers), cableBraidCyanMat));
     }
   }
+
+  // --- 3D-bis. SOPHISTICATED HARDWARE DETAIL ON THE 4 DIAGONAL HULL FACES ---
+  //
+  // The 4 cardinal faces carry the big screens; the 4 diagonal faces were bare armour.
+  // They now carry real, readable machine detail: hot-swap blade bays with chrome pull
+  // handles and per-blade activity LEDs, stacked extraction louvre grilles, a recessed
+  // engineering status panel, and horizontal service rails with bolt rows.
+  const bladeLedMat = trackMat(
+    new THREE.MeshBasicMaterial({ color: 0x7ff0d0, toneMapped: false })
+  );
+  const bladeAmberMat = trackMat(
+    new THREE.MeshBasicMaterial({ color: 0xf5b64a, toneMapped: false })
+  );
+  const louvreMat = trackMat(
+    new THREE.MeshStandardMaterial({ color: 0x0d131d, roughness: 0.62, metalness: 0.68 })
+  );
+
+  // Instanced so all this extra detail stays cheap: 4 faces x (18 blades, 36 LEDs, 30 louvres).
+  const BLADE_FACES = 4;
+  const BLADES_PER_FACE = 18;
+  const LOUVRES_PER_FACE = 10;
+
+  const bladeInst = new THREE.InstancedMesh(
+    trackGeo(new THREE.BoxGeometry(0.52, 0.17, 0.1)),
+    darkSteelMat,
+    BLADE_FACES * BLADES_PER_FACE
+  );
+  const bladeHandleInst = new THREE.InstancedMesh(
+    trackGeo(new THREE.BoxGeometry(0.075, 0.12, 0.055)),
+    titaniumMat,
+    BLADE_FACES * BLADES_PER_FACE
+  );
+  const bladeLedInst = new THREE.InstancedMesh(
+    trackGeo(new THREE.BoxGeometry(0.035, 0.035, 0.03)),
+    bladeLedMat,
+    BLADE_FACES * BLADES_PER_FACE
+  );
+  const louvreInst = new THREE.InstancedMesh(
+    trackGeo(new THREE.BoxGeometry(1.52, 0.055, 0.09)),
+    louvreMat,
+    BLADE_FACES * LOUVRES_PER_FACE
+  );
+
+  let bI = 0;
+  let lI = 0;
+  for (let f = 0; f < BLADE_FACES; f++) {
+    // Diagonal faces sit between the cardinal screen faces.
+    const faceAng = (f / 4) * Math.PI * 2 + Math.PI / 4;
+    const faceQuat = new THREE.Quaternion().setFromAxisAngle(_up, faceAng);
+    // Local-to-world helper for a point on this face (lx across, ly up, lz outward).
+    const onFace = (lx: number, ly: number, lz: number) =>
+      _pos.set(
+        lx * Math.cos(faceAng) + lz * Math.sin(faceAng),
+        ly,
+        -lx * Math.sin(faceAng) + lz * Math.cos(faceAng)
+      );
+
+    // 18 hot-swap blade bays in 2 columns of 9, on the upper command hull.
+    for (let b = 0; b < BLADES_PER_FACE; b++) {
+      const col = b < 9 ? -0.42 : 0.42;
+      const row = b % 9;
+      const by = 7.08 + row * 0.195;
+      const faceZ = 2.92;
+
+      bladeInst.setMatrixAt(
+        bI,
+        _m4.compose(onFace(col, by, faceZ), faceQuat, _scale.set(1, 1, 1))
+      );
+      bladeHandleInst.setMatrixAt(
+        bI,
+        _m4.compose(onFace(col - 0.2, by, faceZ + 0.07), faceQuat, _scale.set(1, 1, 1))
+      );
+      bladeLedInst.setMatrixAt(
+        bI,
+        _m4.compose(onFace(col + 0.2, by, faceZ + 0.07), faceQuat, _scale.set(1, 1, 1))
+      );
+      bI++;
+    }
+
+    // 10 stacked extraction louvres on the lower compute hull.
+    for (let l = 0; l < LOUVRES_PER_FACE; l++) {
+      const ly = 1.28 + l * 0.165;
+      louvreInst.setMatrixAt(
+        lI++,
+        _m4.compose(onFace(0, ly, 2.98), faceQuat, _scale.set(1, 1, 1))
+      );
+    }
+
+    // Per-face solid detail: bay surround, engineering status panel, service rails.
+    const faceDetail = new THREE.Group();
+    faceDetail.rotation.y = faceAng;
+
+    // Recessed obsidian tub the blade bays are set into + gold surround.
+    const bayTub = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(1.42, 1.98, 0.14)), obsidianMat);
+    bayTub.position.set(0, 7.86, 2.9);
+    faceDetail.add(bayTub);
+    for (const ry of [6.84, 8.88]) {
+      const rail = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(1.56, 0.07, 0.2)), brushedGoldMat);
+      rail.position.set(0, ry, 2.95);
+      faceDetail.add(rail);
+    }
+
+    // Machined vertical service rails flanking the bay stack, with bolt rows.
+    for (const sx of [-0.82, 0.82]) {
+      const vRail = new THREE.Mesh(
+        trackGeo(new THREE.BoxGeometry(0.1, 2.02, 0.16)),
+        titaniumMat
+      );
+      vRail.position.set(sx, 7.86, 2.95);
+      faceDetail.add(vRail);
+    }
+
+    // Recessed engineering status panel under the bays (amber readout strip + label block).
+    const statusPanel = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(1.34, 0.3, 0.12)),
+      darkSteelMat
+    );
+    statusPanel.position.set(0, 6.62, 2.94);
+    faceDetail.add(statusPanel);
+    const statusStrip = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(1.12, 0.1, 0.04)),
+      bladeAmberMat
+    );
+    statusStrip.position.set(0, 6.62, 3.02);
+    faceDetail.add(statusStrip);
+
+    // Lower hull louvre frame + hazard-marked maintenance hatch with twin latches.
+    const louvreFrame = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(1.64, 1.82, 0.1)),
+      obsidianMat
+    );
+    louvreFrame.position.set(0, 2.1, 2.92);
+    faceDetail.add(louvreFrame);
+
+    const hatch = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(1.1, 0.62, 0.1)), darkSteelMat);
+    hatch.position.set(0, 0.74, 2.98);
+    faceDetail.add(hatch);
+    for (const hx of [-0.4, 0.4]) {
+      const latch = new THREE.Mesh(
+        trackGeo(new THREE.CylinderGeometry(0.05, 0.05, 0.1, 10)),
+        brushedGoldMat
+      );
+      latch.rotation.x = Math.PI / 2;
+      latch.position.set(hx, 0.74, 3.06);
+      faceDetail.add(latch);
+    }
+
+    heroGroup.add(faceDetail);
+  }
+  bladeInst.instanceMatrix.needsUpdate = true;
+  bladeHandleInst.instanceMatrix.needsUpdate = true;
+  bladeLedInst.instanceMatrix.needsUpdate = true;
+  louvreInst.instanceMatrix.needsUpdate = true;
+  heroGroup.add(bladeInst, bladeHandleInst, bladeLedInst, louvreInst);
 
   // --- 3E. 4 Towering Full-Height Corner Buttress Towers + Coolant Accumulators (y = 0.78..9.15) ---
   const coolantTubeGeosCold: THREE.BufferGeometry[] = [];
@@ -1766,42 +1956,222 @@ export function buildMainOffice(
     placeBox(2.48, 0.08, 1.12, cu, 2.15, OFFICE_END_V - 0.78, brushedGoldMat);
   }
 
-  // Collect ALL 158 Main-Room-Style Dual-Layer Armored Fiber-Optic Cables into 1 batched build!
+  // ==========================================================================
+  // 4-PRE. PHYSICAL CABLE SUPPORT STRUCTURE (so NOTHING hangs in free air!)
+  //
+  //   a) A welded ladder-tray ring at TRAY_Y circling the server, hung from the roof
+  //      girders on threaded drop rods with real hanger brackets.
+  //   b) 4 vertical wall riser conduit columns taking the incoming wall trunks from the
+  //      high ingress bulkheads down to tray level.
+  //   c) Cross spur trays reaching in over the server crown, plus a west spur tray to
+  //      the L1 cache cabinets.
+  //   d) Covered floor trench ducts from the server plinth to every workstation.
+  // ==========================================================================
+
+  /** Lays one straight run of ladder tray between two local points at height y. */
+  const buildTrayRun = (
+    uA: number,
+    vA: number,
+    uB: number,
+    vB: number,
+    y: number,
+    width = TRAY_WIDTH,
+    withHangers = true
+  ) => {
+    const du = uB - uA;
+    const dv = vB - vA;
+    const len = Math.hypot(du, dv);
+    if (len < 0.01) return;
+    const midU = (uA + uB) / 2;
+    const midV = (vA + vB) / 2;
+    // Local yaw of the run inside office space, applied on top of the room yaw.
+    const runYaw = Math.atan2(du, dv);
+
+    // Tray side rails + perforated base pan.
+    const base = placeBox(width, 0.05, len, midU, y, midV, darkSteelMat, runYaw);
+    base.receiveShadow = true;
+    for (const sx of [-1, 1]) {
+      const railU = midU + Math.cos(runYaw) * sx * (width / 2);
+      const railV = midV - Math.sin(runYaw) * sx * (width / 2);
+      placeBox(0.055, 0.17, len, railU, y + 0.08, railV, titaniumMat, runYaw);
+    }
+    // Gold edge trim so the tray reads as finished architecture, not raw steel.
+    placeBox(width + 0.06, 0.03, len, midU, y - 0.04, midV, satinBrassMat, runYaw);
+
+    if (!withHangers) return;
+    // Threaded drop rods + hanger brackets up to the roof slab, every ~2.6m.
+    const steps = Math.max(2, Math.round(len / 2.6));
+    for (let s = 0; s <= steps; s++) {
+      const t = s / steps;
+      const hu = uA + du * t;
+      const hv = vA + dv * t;
+      const rodH = OFFICE_CEILING_Y - 0.3 - y;
+      if (rodH <= 0.1) continue;
+      for (const sx of [-1, 1]) {
+        const rodU = hu + Math.cos(runYaw) * sx * (width / 2 - 0.04);
+        const rodV = hv - Math.sin(runYaw) * sx * (width / 2 - 0.04);
+        const rod = new THREE.Mesh(
+          trackGeo(new THREE.CylinderGeometry(0.028, 0.028, rodH, 6)),
+          titaniumMat
+        );
+        const rw = officeToWorld(rodU, rodV);
+        rod.position.set(rw.x, y + 0.08 + rodH / 2, rw.z);
+        rod.matrixAutoUpdate = false;
+        rod.updateMatrix();
+        group.add(rod);
+      }
+      // Cross hanger bracket under the tray.
+      placeBox(width + 0.14, 0.05, 0.07, hu, y - 0.06, hv, titaniumMat, runYaw);
+    }
+  };
+
+  // (a) The ceiling tray ring: 4 straight runs between the 4 corners.
+  for (let i = 0; i < TRAY_RING_CORNERS.length; i++) {
+    const a = TRAY_RING_CORNERS[i];
+    const b = TRAY_RING_CORNERS[(i + 1) % TRAY_RING_CORNERS.length];
+    buildTrayRun(a.u, a.v, b.u, b.v, TRAY_Y);
+    // Corner junction box where two runs meet.
+    placeBox(0.95, 0.26, 0.95, a.u, TRAY_Y + 0.04, a.v, obsidianMat);
+    placeBox(1.02, 0.05, 1.02, a.u, TRAY_Y + 0.19, a.v, brushedGoldMat);
+  }
+
+  // (b) 4 wall riser conduit columns under the high ingress bulkheads.
+  for (const riser of WALL_RISERS) {
+    const onWallU = Math.abs(riser.u) > Math.abs(riser.v - MAIN_SERVER_CORE.v);
+    const colW = onWallU ? 1.3 : 0.56;
+    const colD = onWallU ? 0.56 : 1.3;
+    const h = riser.topY - TRAY_Y + 0.8;
+    const cy = TRAY_Y - 0.4 + h / 2;
+
+    // Trunking column body + gold front cover plate.
+    placeBox(colW, h, colD, riser.u, cy, riser.v, obsidianMat, 0, true, true);
+    placeBox(
+      onWallU ? colW - 0.24 : 0.08,
+      h - 0.3,
+      onWallU ? 0.08 : colD - 0.24,
+      riser.u + (onWallU ? 0 : (riser.u > 0 ? -colW / 2 : colW / 2)),
+      cy,
+      riser.v + (onWallU ? (riser.v > MAIN_SERVER_CORE.v ? -colD / 2 : colD / 2) : 0),
+      brushedGoldMat
+    );
+    // Bolted cover bands down the column.
+    for (let s = 0; s < 4; s++) {
+      const by = TRAY_Y - 0.2 + (s + 0.5) * (h / 4.4);
+      placeBox(colW + 0.08, 0.1, colD + 0.08, riser.u, by, riser.v, satinBrassMat);
+    }
+    // Top transition box into the wall bulkhead, bottom sweeping elbow onto the tray.
+    placeBox(colW + 0.18, 0.4, colD + 0.18, riser.u, riser.topY + 0.1, riser.v, darkSteelMat);
+    placeBox(colW + 0.1, 0.34, colD + 0.1, riser.u, TRAY_Y - 0.3, riser.v, darkSteelMat);
+  }
+
+  // (c) Cross spur trays: from the ring in over the server crown collar, on both axes.
+  const spurReach = 3.6;
+  for (const corner of TRAY_RING_CORNERS) {
+    const sideU = Math.sign(corner.u - MAIN_SERVER_CORE.u) || 1;
+    const sideV = Math.sign(corner.v - MAIN_SERVER_CORE.v) || 1;
+    // Sideways spur (constant v) and depth spur (constant u), matching buildWallRiserRoute.
+    buildTrayRun(
+      corner.u,
+      MAIN_SERVER_CORE.v + sideV * spurReach,
+      MAIN_SERVER_CORE.u + sideU * spurReach * 0.34,
+      MAIN_SERVER_CORE.v + sideV * spurReach,
+      TRAY_Y - 0.12,
+      0.52
+    );
+    buildTrayRun(
+      MAIN_SERVER_CORE.u + sideU * spurReach,
+      corner.v,
+      MAIN_SERVER_CORE.u + sideU * spurReach,
+      MAIN_SERVER_CORE.v + sideV * spurReach * 0.34,
+      TRAY_Y - 0.12,
+      0.52
+    );
+  }
+
+  // West spur tray carrying the cache bus from the server to the L1 cabinets.
+  buildTrayRun(
+    MAIN_SERVER_CORE.u - MAIN_SERVER_CORE.halfU - 0.3,
+    MAIN_SERVER_CORE.v,
+    CACHE_BAY.minU + 3.8,
+    MAIN_SERVER_CORE.v,
+    CACHE_SPUR_Y,
+    0.86
+  );
+  // Distribution header tray running along the top of the cache cabinets.
+  buildTrayRun(
+    CACHE_BAY.minU + 3.8,
+    CACHE_BAY.minV + 1.4,
+    CACHE_BAY.minU + 3.8,
+    CACHE_BAY.maxV - 1.4,
+    CACHE_SPUR_Y,
+    0.68
+  );
+
+  // (d) Covered floor trench ducts from the server plinth kerb out to every desk.
+  DESK_POSITIONS.forEach((d) => {
+    const ang = Math.atan2(d.u - MAIN_SERVER_CORE.u, d.v - MAIN_SERVER_CORE.v);
+    const kerbR = 4.5;
+    const kU = MAIN_SERVER_CORE.u + Math.sin(ang) * kerbR;
+    const kV = MAIN_SERVER_CORE.v + Math.cos(ang) * kerbR;
+
+    /** One straight leg of covered floor duct: recessed channel + slotted cover plate. */
+    const trenchLeg = (uA: number, vA: number, uB: number, vB: number) => {
+      const du = uB - uA;
+      const dv = vB - vA;
+      const len = Math.hypot(du, dv);
+      if (len < 0.2) return;
+      const yaw = Math.atan2(du, dv);
+      const mu = (uA + uB) / 2;
+      const mv = (vA + vB) / 2;
+      // Duct body sunk into the slab, with brushed-gold kerb lips either side.
+      placeBox(0.56, 0.16, len, mu, 0.055, mv, obsidianMat, yaw);
+      for (const sx of [-1, 1]) {
+        const lu = mu + Math.cos(yaw) * sx * 0.3;
+        const lv = mv - Math.sin(yaw) * sx * 0.3;
+        placeBox(0.07, 0.07, len, lu, 0.12, lv, satinBrassMat, yaw);
+      }
+      // Slotted cover plates along the run.
+      const plates = Math.max(1, Math.round(len / 1.1));
+      for (let p = 0; p < plates; p++) {
+        const t = (p + 0.5) / plates;
+        placeBox(0.5, 0.045, len / plates - 0.06, uA + du * t, 0.15, vA + dv * t, darkSteelMat, yaw);
+      }
+    };
+
+    // Orthogonal duct: square off in v, then run in u (matches buildDeskTrenchRoute).
+    trenchLeg(kU, kV, kU, d.v);
+    trenchLeg(kU, d.v, d.u, d.v);
+
+    // Plinth kerb transition box where cables leave the server and enter the trench.
+    placeBox(0.72, 0.46, 0.72, kU, 0.23, kV, obsidianMat);
+    placeBox(0.78, 0.07, 0.78, kU, 0.48, kV, brushedGoldMat);
+  });
+
+  // Collect ALL the Main-Room-Style Dual-Layer Armored Fiber-Optic Cables into 1 batched build!
   const officeArmoredSpecs: ArmoredFiberCableSpec[] = [];
 
-  // --- 4A. 32 EXTERNAL WALL-TO-ROOF-HUB INCOMING ARMORED FIBER TRUNKS (from all 4 outer walls INTO Hub!) ---
+  /** Builds a cable spec that follows a supported polyline route (no free-air sag). */
+  const routeCurve = (pts: { x: number; y: number; z: number }[]) =>
+    new THREE.CatmullRomCurve3(
+      pts.map((p) => new THREE.Vector3(p.x, p.y, p.z)),
+      false,
+      'catmullrom',
+      0.08 // low tension: hugs the tray corners instead of ballooning off them
+    );
+
+  // --- 4A. 32 WALL-INGRESS TRUNKS: high wall bulkhead -> riser conduit -> ceiling tray
+  //         ring -> cross spur -> vertical drop into the server's crown collar.
+  //         Every metre of these is carried by the steel built above; none hangs free.
   for (let side = 0; side < 4; side++) {
     for (let k = 0; k < 8; k++) {
-      const spread = (k - 3.5) * 0.72;
-      let startW: { x: number; z: number };
-      let targetAngle: number;
-      if (side === 0) {
-        startW = officeToWorld(0.4 + spread, 0.85);
-        targetAngle = Math.PI + spread * 0.14;
-      } else if (side === 1) {
-        startW = officeToWorld(0.4 + spread, OFFICE_END_V - 0.55);
-        targetAngle = -spread * 0.14;
-      } else if (side === 2) {
-        startW = officeToWorld(-OFFICE_HALF_W + 0.55, MAIN_SERVER_CORE.v + spread);
-        targetAngle = -Math.PI / 2 - spread * 0.14;
-      } else {
-        startW = officeToWorld(OFFICE_HALF_W - 0.55, MAIN_SERVER_CORE.v + spread);
-        targetAngle = Math.PI / 2 + spread * 0.14;
-      }
-      const p0 = new THREE.Vector3(startW.x, 14.28, startW.z);
-      const hubAng = targetAngle - OFFICE_SIDE_ANGLE;
-      const p2 = new THREE.Vector3(
-        serverCenter.x + Math.sin(hubAng) * 4.95,
-        hubY - 0.12,
-        serverCenter.z + Math.cos(hubAng) * 4.95
-      );
-      const p1 = p0.clone().lerp(p2, 0.5);
-      p1.y -= 0.85 + (k % 3) * 0.28;
+      const lane = (k - 3.5) * 0.17;
+      const route = buildWallRiserRoute(side, lane);
       officeArmoredSpecs.push({
-        curve: new THREE.CatmullRomCurve3([p0, p1, p2]),
-        radius: k % 3 === 0 ? 0.074 : 0.058,
-        fiberColor: side === 0 ? COL_ROUTER : side === 1 ? COL_DB : side === 2 ? COL_CACHE : COL_GOLD,
-        segments: 26,
+        curve: routeCurve(route),
+        radius: k % 3 === 0 ? 0.07 : 0.055,
+        fiberColor:
+          side === 0 ? COL_ROUTER : side === 1 ? COL_DB : side === 2 ? COL_CACHE : COL_GOLD,
+        segments: 44,
         twistTurns: 5.0,
         pulseSpeed: 1.05 + (k % 3) * 0.14,
         dir: 1,
@@ -1810,35 +2180,33 @@ export function buildMainOffice(
     }
   }
 
-  // --- 4B. 64 LOOSE SWEEPING ROOF-HUB-TO-OMEGA-PRIME TOP COLLAR ARMORED CABLES! ---
+  // --- 4B. 32 ROOF-HUB-TO-CROWN-COLLAR DROPS.
+  //     The rotunda hub sits directly above the server, so these are honest short
+  //     VERTICAL drops from the hub underside into the collar glands below: out of the
+  //     hub gland, straight down, into the collar. No sweeping free-air arcs.
   for (let i = 0; i < 32; i++) {
     const a = (i / 32) * Math.PI * 2;
-    const cosA = Math.cos(a);
     const sinA = Math.sin(a);
-    const rTop = 4.65 + (i % 3) * 0.24;
+    const cosA = Math.cos(a);
+    // Drop line radius: hub gland ring tapers in slightly to the collar gland ring.
+    const rTop = 3.42;
     const rBot = 3.22;
-    const slackR = 0.68 + (i % 4) * 0.34;
-    const sagDip = 0.46 + (i % 3) * 0.28;
-    const swirl = (i % 2 === 0 ? 1 : -1) * 0.09;
-
-    const p0 = new THREE.Vector3(serverCenter.x + sinA * rTop, hubY - 0.34, serverCenter.z + cosA * rTop);
-    const p1 = new THREE.Vector3(
-      serverCenter.x + Math.sin(a + swirl) * (rTop + slackR * 0.55),
-      hubY - 2.65 - sagDip * 0.5,
-      serverCenter.z + Math.cos(a + swirl) * (rTop + slackR * 0.55)
-    );
-    const p2 = new THREE.Vector3(
-      serverCenter.x + Math.sin(a + swirl * 0.5) * (rBot + slackR),
-      collarY + 0.58 - sagDip * 0.35,
-      serverCenter.z + Math.cos(a + swirl * 0.5) * (rBot + slackR)
-    );
-    const p3 = new THREE.Vector3(serverCenter.x + sinA * rBot, 9.72, serverCenter.z + cosA * rBot);
+    const xTop = serverCenter.x + sinA * rTop;
+    const zTop = serverCenter.z + cosA * rTop;
+    const xBot = serverCenter.x + sinA * rBot;
+    const zBot = serverCenter.z + cosA * rBot;
 
     officeArmoredSpecs.push({
-      curve: new THREE.CatmullRomCurve3([p0, p1, p2, p3]),
+      curve: routeCurve([
+        { x: xTop, y: hubY - 0.3, z: zTop },
+        { x: xTop, y: hubY - 1.1, z: zTop },
+        // Gentle transition over the last metre into the collar gland.
+        { x: xBot, y: 10.5, z: zBot },
+        { x: xBot, y: 9.72, z: zBot },
+      ]),
       radius: i % 4 === 0 ? 0.072 : 0.056,
       fiberColor: i % 5 === 0 ? COL_GOLD : i % 3 === 0 ? COL_CACHE : COL_ROUTER,
-      segments: 24,
+      segments: 22,
       twistTurns: 4.2,
       pulseSpeed: 1.0 + (i % 4) * 0.14,
       dir: 1,
@@ -1846,93 +2214,81 @@ export function buildMainOffice(
     });
   }
 
+  // A gland ring on the hub underside so every drop above terminates in real hardware.
+  const hubGlandInst = new THREE.InstancedMesh(
+    trackGeo(new THREE.CylinderGeometry(0.085, 0.115, 0.3, 10)),
+    brushedGoldMat,
+    32
+  );
   for (let i = 0; i < 32; i++) {
-    const girderIdx = Math.floor(i / 4);
-    const subIdx = i % 4;
-    const aBase = (girderIdx / 8) * Math.PI * 2;
-    const aSpread = (subIdx - 1.5) * 0.14;
-    const aTop = aBase + aSpread * 0.55;
-    const aBot = aBase + aSpread + Math.PI / 32;
+    const a = (i / 32) * Math.PI * 2;
+    _pos.set(Math.sin(a) * 3.42, -0.42, Math.cos(a) * 3.42);
+    hubGlandInst.setMatrixAt(i, _m4.compose(_pos, _quat.identity(), _scale.set(1, 1, 1)));
+  }
+  hubGlandInst.instanceMatrix.needsUpdate = true;
+  hubGroup.add(hubGlandInst);
 
-    const rTop = 7.6 + subIdx * 1.18;
-    const rBot = collarRadius + 0.08;
-    const sagExtra = 1.25 + (subIdx % 3) * 0.55;
+  // 32 more collar feeds, these ones arriving along the ceiling TRAY RING and dropping in
+  //    on the cross spurs: ring run -> spur -> vertical drop into the outer collar gland.
+  for (let i = 0; i < 32; i++) {
+    const cornerIdx = Math.floor(i / 8) % TRAY_RING_CORNERS.length;
+    const subIdx = i % 8;
+    const lane = (subIdx - 3.5) * 0.15;
+    const corner = TRAY_RING_CORNERS[cornerIdx];
+    const sideU = Math.sign(corner.u - MAIN_SERVER_CORE.u) || 1;
+    const sideV = Math.sign(corner.v - MAIN_SERVER_CORE.v) || 1;
+    const spurReachLocal = 3.6;
 
-    const p0 = new THREE.Vector3(
-      serverCenter.x + Math.sin(aTop) * rTop,
-      hubY - 0.16,
-      serverCenter.z + Math.cos(aTop) * rTop
-    );
-    const p1 = new THREE.Vector3(
-      serverCenter.x + Math.sin((aTop + aBot) * 0.5) * ((rTop + rBot) * 0.58),
-      hubY - 3.35 - sagExtra,
-      serverCenter.z + Math.cos((aTop + aBot) * 0.5) * ((rTop + rBot) * 0.58)
-    );
-    const p2 = new THREE.Vector3(
-      serverCenter.x + Math.sin(aBot) * (rBot + 1.38 + (subIdx % 2) * 0.45),
-      collarY - 0.35 - sagExtra * 0.48,
-      serverCenter.z + Math.cos(aBot) * (rBot + 1.38 + (subIdx % 2) * 0.45)
-    );
-    const p3 = new THREE.Vector3(
-      serverCenter.x + Math.sin(aBot) * rBot,
-      collarY + 0.12,
-      serverCenter.z + Math.cos(aBot) * rBot
-    );
+    // Alternate between the sideways spur and the depth spur on this corner.
+    const useUAxis = subIdx % 2 === 0;
+    const dropU =
+      MAIN_SERVER_CORE.u + sideU * spurReachLocal * (useUAxis ? 1 : 0.34) + lane * 0.2;
+    const dropV =
+      MAIN_SERVER_CORE.v + sideV * spurReachLocal * (useUAxis ? 0.34 : 1) + lane * 0.2;
+
+    const toW = (u: number, v: number) => officeToWorld(u, v);
+    const cW = toW(corner.u + lane * 0.4, corner.v + lane * 0.4);
+    const turnW = useUAxis
+      ? toW(corner.u + lane * 0.4, dropV)
+      : toW(dropU, corner.v + lane * 0.4);
+    const dropW = toW(dropU, dropV);
 
     officeArmoredSpecs.push({
-      curve: new THREE.CatmullRomCurve3([p0, p1, p2, p3]),
+      curve: routeCurve([
+        { x: cW.x, y: TRAY_Y, z: cW.z },
+        { x: turnW.x, y: TRAY_Y - 0.12, z: turnW.z },
+        { x: dropW.x, y: TRAY_Y - 0.12, z: dropW.z },
+        { x: dropW.x, y: collarY + 0.9, z: dropW.z },
+        { x: dropW.x, y: collarY + 0.12, z: dropW.z },
+      ]),
       radius: subIdx === 1 ? 0.074 : 0.056,
       fiberColor: subIdx === 0 ? COL_CACHE : subIdx === 3 ? COL_GOLD : COL_ROUTER,
-      segments: 26,
+      segments: 34,
       twistTurns: 5.0,
-      pulseSpeed: 0.95 + subIdx * 0.15,
+      pulseSpeed: 0.95 + (subIdx % 4) * 0.15,
       dir: 1,
       phase: i * 0.23,
     });
   }
 
-  // --- 4C. 24 LOOSE HANGING CATENARY ARMORED CABLES DIRECTLY FROM OMEGA-PRIME TO ALL 4 L1 CACHE RACKS! ---
+  // --- 4C. 24 L1 CACHE BUS TRUNKS, CARRIED ON THE WEST SPUR TRAY.
+  //     Server collar -> west spur tray -> cabinet header tray -> short vertical drop into
+  //     the top gland manifold of one of the 4 NVMe cabinets. 6 trunks per cabinet.
   const cacheCurves: THREE.CatmullRomCurve3[] = [];
+  const cacheCabSpanV = CACHE_BAY.maxV - CACHE_BAY.minV - 1.4;
   for (let i = 0; i < 24; i++) {
-    const frac = i / 23;
-    const vCache = CACHE_BAY.minV + 1.6 + frac * (CACHE_BAY.maxV - CACHE_BAY.minV - 3.2);
-    const vServer = MAIN_SERVER_CORE.v + (frac - 0.5) * 5.8;
-    const yStart = 6.28; // Lands cleanly right inside the top gland rail of the 4 NVMe Cache cabinets!
-    const yEnd = i < 12 ? 9.15 - (i % 3) * 0.26 : 7.65 - (i % 3) * 0.24;
-    const sag = 1.05 + ((i * 7) % 5) * 0.26;
-
-    let pts: THREE.Vector3[];
-    if (i < 12) {
-      const basePts = buildCacheBusConduitPoints((frac - 0.5) * 4.8, ((i % 3) - 1) * 0.28, sag);
-      const p0 = new THREE.Vector3(basePts[0].x, basePts[0].y, basePts[0].z);
-      const pMid = new THREE.Vector3(basePts[1].x, basePts[1].y, basePts[1].z);
-      const p2 = new THREE.Vector3(basePts[2].x, yStart, basePts[2].z);
-      const pQ1 = p0.clone().lerp(pMid, 0.5);
-      pQ1.y -= sag * 0.22;
-      const pQ3 = pMid.clone().lerp(p2, 0.5);
-      pQ3.y -= sag * 0.22;
-      pts = [p0, pQ1, pMid, pQ3, p2];
-    } else {
-      const wServer = officeToWorld(MAIN_SERVER_CORE.u - MAIN_SERVER_CORE.halfU + 0.35, vServer);
-      const wMidA = officeToWorld(-7.8, (vServer * 2 + vCache) / 3);
-      const wMidB = officeToWorld(-12.6, (vServer + vCache * 2) / 3);
-      const wCache = officeToWorld(CACHE_BAY.minU + 2.3, vCache);
-      const lowY = Math.max(4.75, Math.min(yStart, yEnd) - sag);
-      pts = [
-        new THREE.Vector3(wServer.x, yEnd, wServer.z),
-        new THREE.Vector3(wMidA.x, lowY + 0.18, wMidA.z),
-        new THREE.Vector3(wMidB.x, lowY, wMidB.z),
-        new THREE.Vector3(wCache.x, yStart, wCache.z),
-      ];
-    }
-
-    const curve = new THREE.CatmullRomCurve3(pts);
+    const cabIdx = Math.floor(i / 6); // 4 cabinets, 6 trunks each
+    const sub = i % 6;
+    const cabV = CACHE_BAY.minV + 0.7 + (cabIdx + 0.5) * (cacheCabSpanV / 4);
+    const lane = (sub - 2.5) * 0.16;
+    const route = buildCacheSpurRoute((sub - 2.5) * 0.5, lane, cabV + lane);
+    const curve = routeCurve(route);
     cacheCurves.push(curve);
     officeArmoredSpecs.push({
       curve,
       radius: i % 4 === 0 ? 0.068 : 0.052,
       fiberColor: i % 5 === 0 ? COL_GOLD : COL_CACHE,
-      segments: 28,
+      segments: 38,
       twistTurns: 5.2,
       pulseSpeed: 1.2 + (i % 4) * 0.15,
       dir: i % 2 === 0 ? 1 : -1,
@@ -1962,101 +2318,151 @@ export function buildMainOffice(
     group.add(pipeMesh);
   }
 
-  // --- 4D. 20 BOTTOM-MANIFOLD ARMORED DISTRIBUTION CABLES FROM OMEGA-PRIME LOWER RING -> DESKS, CACHE RACKS & BACK CONTROLLERS! ---
-  // (i) 8 Armored Cables from OMEGA-PRIME lower ring -> All 4 Executive Command Workstations (2 per desk!)
+  // --- 4D. MAIN COMPUTER -> WORKER COMPUTER FEEDS, RUN IN THE FLOOR TRENCH DUCTS.
+  // (i) 3 armored feeds per workstation (data + storage + management), each leaving the
+  //     server's lower distribution collar, dropping into the covered floor duct built
+  //     above, running it orthogonally to the desk, then rising through the desk's floor
+  //     junction box into an under-desk termination plate wired to the worker's tower.
   DESK_POSITIONS.forEach((d, dIdx) => {
-    const deskW = officeToWorld(d.u, d.v);
-    // Dedicated floor conduit junction box underneath every desk so every wire terminates cleanly!
-    placeBox(0.46, 0.26, 0.46, d.u, 0.15, d.v, obsidianMat);
-    placeBox(0.5, 0.05, 0.5, d.u, 0.28, d.v, brushedGoldMat);
+    // Floor junction box under every desk + its gold cover plate (the desk-end fitting).
+    placeBox(0.62, 0.3, 0.62, d.u, 0.16, d.v, obsidianMat);
+    placeBox(0.68, 0.06, 0.68, d.u, 0.33, d.v, brushedGoldMat);
 
-    for (const lane of [-0.14, 0.14]) {
-      const ang = Math.atan2(deskW.x - serverCenter.x, deskW.z - serverCenter.z) + lane * 0.45;
-      const src = new THREE.Vector3(
-        serverCenter.x + Math.sin(ang) * 3.92,
-        1.02,
-        serverCenter.z + Math.cos(ang) * 3.92
-      );
-      const dropPt = new THREE.Vector3(
-        serverCenter.x + Math.sin(ang) * 4.55,
-        0.16,
-        serverCenter.z + Math.cos(ang) * 4.55
-      );
-      const dst = new THREE.Vector3(deskW.x + lane * 0.8, 0.18, deskW.z + lane * 0.8);
-      const mid = dropPt.clone().lerp(dst, 0.5);
-      mid.y = 0.12;
+    // Short vertical riser sleeve from the junction box up to the under-desk plate,
+    // so the last stretch of cable is inside real trunking rather than open air.
+    placeBox(0.17, 0.95, 0.17, d.u, 0.82, d.v, darkSteelMat);
+    // Under-desk termination plate with 3 lit ports, facing the worker's tower.
+    placeBox(0.56, 0.2, 0.12, d.u, 1.3, d.v, darkSteelMat);
+    for (let p = 0; p < 3; p++) {
+      placeBox(0.07, 0.05, 0.03, d.u - 0.16 + p * 0.16, 1.3, d.v - 0.08, coreCyanGlowMat);
+    }
+
+    for (let lane = -1; lane <= 1; lane++) {
+      const route = buildDeskTrenchRoute(dIdx, lane);
       officeArmoredSpecs.push({
-        curve: new THREE.CatmullRomCurve3([src, dropPt, mid, dst]),
-        radius: 0.052,
-        fiberColor: dIdx % 2 === 0 ? COL_ROUTER : COL_GOLD,
-        segments: 24,
+        curve: routeCurve(route),
+        radius: lane === 0 ? 0.055 : 0.046,
+        fiberColor: lane === 0 ? COL_ROUTER : dIdx % 2 === 0 ? COL_CACHE : COL_GOLD,
+        segments: 40,
         twistTurns: 4.5,
-        pulseSpeed: 1.15,
-        dir: 1,
-        phase: dIdx * 0.5 + lane,
+        pulseSpeed: 1.15 + Math.abs(lane) * 0.1,
+        dir: lane < 0 ? -1 : 1,
+        phase: dIdx * 0.5 + lane * 0.3,
       });
     }
   });
 
-  // (ii) 8 Bottom-Manifold Armored Cables -> Base Entry Manifolds of ALL 4 L1 Cache Cabinets!
+  /**
+   * Builds an orthogonal floor-duct run (server collar -> kerb box -> trench legs -> target
+   * base manifold) plus the physical covered duct that carries it, for any ground-level
+   * destination in the room. Keeps every low-level cable inside real trunking.
+   */
+  const groundDuctRoute = (
+    targetU: number,
+    targetV: number,
+    lane: number,
+    endY: number
+  ): { x: number; y: number; z: number }[] => {
+    const ang = Math.atan2(targetU - MAIN_SERVER_CORE.u, targetV - MAIN_SERVER_CORE.v);
+    const exU = MAIN_SERVER_CORE.u + Math.sin(ang) * 3.9;
+    const exV = MAIN_SERVER_CORE.v + Math.cos(ang) * 3.9;
+    const kU = MAIN_SERVER_CORE.u + Math.sin(ang) * 4.5;
+    const kV = MAIN_SERVER_CORE.v + Math.cos(ang) * 4.5;
+    const o = lane * 0.16;
+    const pts: { x: number; y: number; z: number }[] = [];
+    const push = (u: number, y: number, v: number) => {
+      const w = officeToWorld(u, v);
+      pts.push({ x: w.x, y, z: w.z });
+    };
+    push(exU, 1.02, exV);
+    push(kU, 0.42, kV);
+    push(kU, TRENCH_Y, kV);
+    push(kU + o, TRENCH_Y, targetV + o);
+    push(targetU + o, TRENCH_Y, targetV + o);
+    push(targetU + o, endY, targetV + o);
+    return pts;
+  };
+
+  /** Lays the covered floor duct for a groundDuctRoute (orthogonal legs, kerb box). */
+  const buildGroundDuct = (targetU: number, targetV: number) => {
+    const ang = Math.atan2(targetU - MAIN_SERVER_CORE.u, targetV - MAIN_SERVER_CORE.v);
+    const kU = MAIN_SERVER_CORE.u + Math.sin(ang) * 4.5;
+    const kV = MAIN_SERVER_CORE.v + Math.cos(ang) * 4.5;
+    const leg = (uA: number, vA: number, uB: number, vB: number) => {
+      const du = uB - uA;
+      const dv = vB - vA;
+      const len = Math.hypot(du, dv);
+      if (len < 0.2) return;
+      const yaw = Math.atan2(du, dv);
+      const mu = (uA + uB) / 2;
+      const mv = (vA + vB) / 2;
+      placeBox(0.5, 0.16, len, mu, 0.055, mv, obsidianMat, yaw);
+      for (const sx of [-1, 1]) {
+        placeBox(
+          0.065,
+          0.07,
+          len,
+          mu + Math.cos(yaw) * sx * 0.27,
+          0.12,
+          mv - Math.sin(yaw) * sx * 0.27,
+          satinBrassMat,
+          yaw
+        );
+      }
+      const plates = Math.max(1, Math.round(len / 1.1));
+      for (let p = 0; p < plates; p++) {
+        const t = (p + 0.5) / plates;
+        placeBox(
+          0.44,
+          0.045,
+          len / plates - 0.06,
+          uA + du * t,
+          0.15,
+          vA + dv * t,
+          darkSteelMat,
+          yaw
+        );
+      }
+    };
+    leg(kU, kV, kU, targetV);
+    leg(kU, targetV, targetU, targetV);
+    placeBox(0.7, 0.44, 0.7, kU, 0.22, kV, obsidianMat);
+    placeBox(0.76, 0.07, 0.76, kU, 0.46, kV, brushedGoldMat);
+  };
+
+  // (ii) 8 cache-cabinet base feeds, run in floor ducts to each cabinet's base manifold.
   for (let c = 0; c < 4; c++) {
     const cv = CACHE_BAY.minV + 0.7 + (c + 0.5) * ((CACHE_BAY.maxV - CACHE_BAY.minV - 1.4) / 4);
-    const dstW = officeToWorld(CACHE_BAY.minU + 2.55, cv);
-    for (const lane of [-0.18, 0.18]) {
-      const ang = Math.atan2(dstW.x - serverCenter.x, dstW.z - serverCenter.z) + lane * 0.25;
-      const src = new THREE.Vector3(
-        serverCenter.x + Math.sin(ang) * 3.92,
-        1.02,
-        serverCenter.z + Math.cos(ang) * 3.92
-      );
-      const dropPt = new THREE.Vector3(
-        serverCenter.x + Math.sin(ang) * 4.65,
-        0.16,
-        serverCenter.z + Math.cos(ang) * 4.65
-      );
-      const dst = new THREE.Vector3(dstW.x, 0.24, dstW.z + lane);
-      const mid = dropPt.clone().lerp(dst, 0.5);
-      mid.y = 0.12;
+    const targetU = CACHE_BAY.minU + 2.55;
+    buildGroundDuct(targetU, cv);
+    for (const lane of [-1, 1]) {
       officeArmoredSpecs.push({
-        curve: new THREE.CatmullRomCurve3([src, dropPt, mid, dst]),
+        curve: routeCurve(groundDuctRoute(targetU, cv, lane, 0.26)),
         radius: 0.056,
         fiberColor: COL_CACHE,
-        segments: 26,
+        segments: 36,
         twistTurns: 5.0,
         pulseSpeed: 1.25,
         dir: lane > 0 ? 1 : -1,
-        phase: c * 0.4 + lane,
+        phase: c * 0.4 + lane * 0.2,
       });
     }
   }
 
-  // (iii) 4 Bottom-Manifold Armored Display Trunks -> Twin Back-Wall Media Controller Racks!
+  // (iii) 4 display trunks to the twin back-wall media controller racks, also in ducts.
   for (const [ri, cu] of ([-13.8, 13.8] as const).entries()) {
-    const dstW = officeToWorld(cu, OFFICE_END_V - 1.25);
-    for (const lane of [-0.22, 0.22]) {
-      const ang = Math.atan2(dstW.x - serverCenter.x, dstW.z - serverCenter.z) + lane * 0.22;
-      const src = new THREE.Vector3(
-        serverCenter.x + Math.sin(ang) * 3.92,
-        1.02,
-        serverCenter.z + Math.cos(ang) * 3.92
-      );
-      const dropPt = new THREE.Vector3(
-        serverCenter.x + Math.sin(ang) * 4.65,
-        0.16,
-        serverCenter.z + Math.cos(ang) * 4.65
-      );
-      const dst = new THREE.Vector3(dstW.x + lane, 0.32, dstW.z);
-      const mid = dropPt.clone().lerp(dst, 0.5);
-      mid.y = 0.12;
+    const targetV = OFFICE_END_V - 1.25;
+    buildGroundDuct(cu, targetV);
+    for (const lane of [-1, 1]) {
       officeArmoredSpecs.push({
-        curve: new THREE.CatmullRomCurve3([src, dropPt, mid, dst]),
+        curve: routeCurve(groundDuctRoute(cu, targetV, lane, 0.34)),
         radius: 0.056,
         fiberColor: COL_GOLD,
-        segments: 26,
+        segments: 36,
         twistTurns: 5.2,
         pulseSpeed: 1.1,
         dir: 1,
-        phase: ri * 0.7 + lane,
+        phase: ri * 0.7 + lane * 0.2,
       });
     }
   }

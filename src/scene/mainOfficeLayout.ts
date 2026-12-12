@@ -432,6 +432,235 @@ export function buildDbVaultConduitPoints(uOffset = 0, yOffset = 0): Vec3Tuple[]
   return pts;
 }
 
+// ---------------------------------------------------------------------------
+// PHYSICAL CABLE SUPPORT INFRASTRUCTURE
+//
+// Nothing in this room is allowed to float: every cable run is carried by a real
+// steel structure and only ever leaves it as a short vertical drop at its ends.
+//
+//   * CEILING TRAY RING  : a square ladder-tray loop at TRAY_Y circling the server,
+//                          carried by vertical drop rods from the roof girders.
+//   * WALL RISER CONDUITS: vertical trunking columns on the outer walls that take the
+//                          incoming wall trunks from the high bulkheads down to tray level.
+//   * SPUR TRAYS         : straight branch trays from the tray ring out to the cache bay,
+//                          the video wall controllers and above each desk column.
+//   * FLOOR TRENCHES     : covered floor ducts from the server plinth to each desk's
+//                          junction box, so desk wiring is never a loose span.
+// ---------------------------------------------------------------------------
+
+/** Height of the main overhead cable-tray ring (below the 16m roof, above all walkways). */
+export const TRAY_Y = 11.6;
+
+/** Half-width of the square ceiling tray loop around the Key Master Server, in local units. */
+export const TRAY_RING_HALF = 9.2;
+
+/** Structural width of the ladder tray itself. */
+export const TRAY_WIDTH = 0.72;
+
+/** Height of the covered floor trench that carries desk wiring. */
+export const TRENCH_Y = 0.09;
+
+/**
+ * The 4 corners of the square overhead tray ring that circles the Key Master Server,
+ * in local office (u, v) coordinates, ordered south-west -> south-east -> north-east -> north-west.
+ */
+export const TRAY_RING_CORNERS: readonly { u: number; v: number }[] = [
+  { u: MAIN_SERVER_CORE.u - TRAY_RING_HALF, v: MAIN_SERVER_CORE.v - TRAY_RING_HALF },
+  { u: MAIN_SERVER_CORE.u + TRAY_RING_HALF, v: MAIN_SERVER_CORE.v - TRAY_RING_HALF },
+  { u: MAIN_SERVER_CORE.u + TRAY_RING_HALF, v: MAIN_SERVER_CORE.v + TRAY_RING_HALF },
+  { u: MAIN_SERVER_CORE.u - TRAY_RING_HALF, v: MAIN_SERVER_CORE.v + TRAY_RING_HALF },
+];
+
+/**
+ * Walks the tray ring from one corner to another the short way round, returning the
+ * local (u, v) waypoints to follow. Cables routed with this always stay on the steel.
+ */
+export function trayRingPath(
+  fromCorner: number,
+  toCorner: number
+): { u: number; v: number }[] {
+  const n = TRAY_RING_CORNERS.length;
+  const from = ((fromCorner % n) + n) % n;
+  const to = ((toCorner % n) + n) % n;
+  const fwd = (to - from + n) % n;
+  const step = fwd <= n - fwd ? 1 : -1;
+  const steps = fwd <= n - fwd ? fwd : n - fwd;
+  const pts: { u: number; v: number }[] = [];
+  for (let s = 0; s <= steps; s++) {
+    pts.push(TRAY_RING_CORNERS[((from + step * s) % n + n) % n]);
+  }
+  return pts;
+}
+
+/** Index of the tray-ring corner nearest a local point. */
+export function nearestTrayCorner(u: number, v: number): number {
+  let best = 0;
+  let bestD = Infinity;
+  for (let i = 0; i < TRAY_RING_CORNERS.length; i++) {
+    const c = TRAY_RING_CORNERS[i];
+    const d = (c.u - u) ** 2 + (c.v - v) ** 2;
+    if (d < bestD) {
+      bestD = d;
+      best = i;
+    }
+  }
+  return best;
+}
+
+/**
+ * The 4 wall riser conduit columns: each sits against an outer wall directly under one of
+ * the high ingress bulkheads, and carries trunks from bulkhead height down to tray height.
+ */
+export const WALL_RISERS: readonly {
+  id: string;
+  u: number;
+  v: number;
+  topY: number;
+  /** Tray-ring corner this riser feeds into. */
+  corner: number;
+}[] = [
+  { id: 'riser-south', u: MAIN_SERVER_CORE.u, v: 1.15, topY: 13.6, corner: 0 },
+  { id: 'riser-north', u: MAIN_SERVER_CORE.u, v: OFFICE_END_V - 1.15, topY: 13.6, corner: 3 },
+  { id: 'riser-west', u: -OFFICE_HALF_W + 1.15, v: MAIN_SERVER_CORE.v, topY: 13.6, corner: 3 },
+  { id: 'riser-east', u: OFFICE_HALF_W - 1.15, v: MAIN_SERVER_CORE.v, topY: 13.6, corner: 1 },
+];
+
+/**
+ * Route for one incoming wall trunk: down the face of a wall riser conduit, along the
+ * ceiling tray ring, and into the server's crown collar. Pure polyline in local units
+ * plus a y for each point, so a cable built on it can never hang in free air.
+ *
+ * @param riserIdx which of the 4 {@link WALL_RISERS} this trunk enters by
+ * @param lane sideways offset within the tray (so parallel trunks don't intersect)
+ */
+export function buildWallRiserRoute(
+  riserIdx: number,
+  lane = 0
+): Vec3Tuple[] {
+  const riser = WALL_RISERS[((riserIdx % WALL_RISERS.length) + WALL_RISERS.length) % WALL_RISERS.length];
+  const onWallU = Math.abs(riser.u) > Math.abs(riser.v - MAIN_SERVER_CORE.v);
+  // Lane spreads along the wall face for a south/north riser, in depth for a west/east one.
+  const rU = riser.u + (onWallU ? 0 : lane);
+  const rV = riser.v + (onWallU ? lane : 0);
+
+  const pts: Vec3Tuple[] = [];
+  const push = (u: number, y: number, v: number) => {
+    const w = officeToWorld(u, v);
+    pts.push({ x: w.x, y, z: w.z });
+  };
+
+  // 1. Leaves the high wall bulkhead and runs down the riser conduit face.
+  push(rU, riser.topY, rV);
+  push(rU, TRAY_Y + 0.46, rV);
+
+  // 2. Turns onto the ceiling tray ring at the nearest corner. The approach is an
+  //    L-shape along the tray axes (never a long free diagonal across the room):
+  //    first square off on one axis, then run in on the other, supported throughout.
+  const entry = TRAY_RING_CORNERS[riser.corner];
+  push(rU, TRAY_Y, rV);
+  if (onWallU) {
+    // South/north riser: run in depth first, then sideways along the tray.
+    push(rU, TRAY_Y, entry.v + lane * 0.5);
+  } else {
+    // West/east riser: run sideways first, then along the tray in depth.
+    push(entry.u + lane * 0.5, TRAY_Y, rV);
+  }
+  push(entry.u + lane * 0.5, TRAY_Y, entry.v + lane * 0.5);
+
+  // 3. Branches off the ring onto a cross-tray spur that reaches in over the server.
+  //    The spur runs along one axis only, so it is carried by steel the whole way, and
+  //    it stops directly above the collar gland the cable terminates in.
+  const sideU = Math.sign(entry.u - MAIN_SERVER_CORE.u) || 1;
+  const sideV = Math.sign(entry.v - MAIN_SERVER_CORE.v) || 1;
+  const collarR = 3.6;
+  // Drop point: on the server's collar, on the same side as the entry corner.
+  const cu = MAIN_SERVER_CORE.u + sideU * collarR * (onWallU ? 0.34 : 1) + lane * 0.22;
+  const cv = MAIN_SERVER_CORE.v + sideV * collarR * (onWallU ? 1 : 0.34) + lane * 0.22;
+
+  if (onWallU) {
+    // Spur runs sideways (constant v) in from the ring side to above the gland.
+    push(entry.u + lane * 0.5, TRAY_Y - 0.12, cv);
+    push(cu, TRAY_Y - 0.12, cv);
+  } else {
+    // Spur runs in depth (constant u) in from the ring side to above the gland.
+    push(cu, TRAY_Y - 0.12, entry.v + lane * 0.5);
+    push(cu, TRAY_Y - 0.12, cv);
+  }
+
+  // 4. Drops vertically into the crown cable collar (y = 9.35 ring on the server).
+  push(cu, 10.6, cv);
+  push(cu, 9.62, cv);
+
+  return pts;
+}
+
+/** Height of the dedicated west spur tray feeding the L1 cache cabinets. */
+export const CACHE_SPUR_Y = 8.6;
+
+/**
+ * Route for one server-to-cache trunk: out of the server collar, along the dedicated
+ * west spur tray, then straight down into the top gland rail of a cache cabinet.
+ */
+export function buildCacheSpurRoute(vOffset = 0, lane = 0, cabinetV?: number): Vec3Tuple[] {
+  const pts: Vec3Tuple[] = [];
+  const push = (u: number, y: number, v: number) => {
+    const w = officeToWorld(u, v);
+    pts.push({ x: w.x, y, z: w.z });
+  };
+  const spurV = MAIN_SERVER_CORE.v + vOffset;
+  const endV = cabinetV ?? spurV;
+  const cabU = CACHE_BAY.minU + 2.4;
+
+  // Up out of the server's west collar onto the spur tray.
+  push(MAIN_SERVER_CORE.u - MAIN_SERVER_CORE.halfU + 0.25, 9.62, spurV);
+  push(MAIN_SERVER_CORE.u - MAIN_SERVER_CORE.halfU - 0.3, CACHE_SPUR_Y, spurV);
+  // Along the spur tray westward (tray carries it the whole way).
+  push(-6.0 + lane * 0.3, CACHE_SPUR_Y, spurV);
+  push(cabU + 1.4, CACHE_SPUR_Y, endV);
+  // Short vertical drop into the cabinet's top gland manifold.
+  push(cabU, CACHE_SPUR_Y - 0.5, endV);
+  push(cabU, 6.42, endV);
+  return pts;
+}
+
+/**
+ * Route for a desk feed: from the server's lower distribution ring, down into the floor
+ * trench, along the trench to the desk's own junction box, then up the desk leg to the
+ * under-desk termination plate. Both ends land on a real fitting.
+ */
+export function buildDeskTrenchRoute(deskIdx: number, lane = 0): Vec3Tuple[] {
+  const desk = DESK_POSITIONS[((deskIdx % DESK_POSITIONS.length) + DESK_POSITIONS.length) % DESK_POSITIONS.length];
+  const pts: Vec3Tuple[] = [];
+  const push = (u: number, y: number, v: number) => {
+    const w = officeToWorld(u, v);
+    pts.push({ x: w.x, y, z: w.z });
+  };
+
+  // Leaves the server's lower armored distribution collar (y = 1.02).
+  const ang = Math.atan2(desk.u - MAIN_SERVER_CORE.u, desk.v - MAIN_SERVER_CORE.v);
+  const exitR = 3.9;
+  const exU = MAIN_SERVER_CORE.u + Math.sin(ang) * exitR;
+  const exV = MAIN_SERVER_CORE.v + Math.cos(ang) * exitR;
+  push(exU, 1.02, exV);
+
+  // Down the plinth kerb into the covered floor trench.
+  const kerbR = 4.5;
+  const kU = MAIN_SERVER_CORE.u + Math.sin(ang) * kerbR;
+  const kV = MAIN_SERVER_CORE.v + Math.cos(ang) * kerbR;
+  push(kU, 0.42, kV);
+  push(kU, TRENCH_Y, kV);
+
+  // Along the trench: first square off in v, then run in u (orthogonal duct, like real trunking).
+  const trenchLane = lane * 0.16;
+  push(kU + trenchLane, TRENCH_Y, desk.v + trenchLane);
+  push(desk.u + trenchLane, TRENCH_Y, desk.v + trenchLane);
+
+  // Rise through the desk's floor junction box to the under-desk termination plate.
+  push(desk.u + lane * 0.12, 0.3, desk.v + lane * 0.12);
+  push(desk.u + lane * 0.12, 1.24, desk.v + lane * 0.12);
+  return pts;
+}
+
 /** Total 3D path length of a conduit polyline. */
 export function conduitLength(pts: readonly Vec3Tuple[]): number {
   let total = 0;
