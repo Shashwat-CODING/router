@@ -9,7 +9,11 @@ import assert from 'node:assert/strict';
 import {
   buildCacheSpurRoute,
   buildDeskTrenchRoute,
+  buildSwarmUplinkConduitPoints,
   buildWallRiserRoute,
+  OFFICE_PORTAL_HALF_W,
+  OFFICE_PORTAL_HEIGHT,
+  UPLINK_TERM_Y,
   CACHE_BAY,
   CACHE_SPUR_Y,
   DESK_POSITIONS,
@@ -205,5 +209,32 @@ test('desk feeds run through the floor trench and land on a fitting at both ends
         'the duct legs sit at trench level'
       );
     }
+  }
+});
+
+test('office -> server-room uplink trunks run on trays and end in the router crown termination box', () => {
+  for (const lane of [-0.27, 0, 0.27]) {
+    const route = buildSwarmUplinkConduitPoints(lane);
+    for (let k = 1; k < route.length; k++) {
+      const a = worldToOffice(route[k - 1].x, route[k - 1].z);
+      const b = worldToOffice(route[k].x, route[k].z);
+      const du = Math.abs(b.u - a.u);
+      const dv = Math.abs(b.v - a.v);
+      const dy = Math.abs(route[k].y - route[k - 1].y);
+      assert.ok(du < 0.05 || dv < 0.05, `uplink leg ${k} must follow a tray axis`);
+      if (Math.hypot(du, dv) > 0.05) {
+        assert.ok(dy < 0.01, `horizontal uplink leg ${k} must lie flat on its tray`);
+      }
+      // Where it crosses the portal plane it must be inside the opening, under the header.
+      if (a.v > 0 && b.v <= 0) {
+        assert.ok(route[k].y < OFFICE_PORTAL_HEIGHT - 0.2, 'uplink passes under the portal header');
+        assert.ok(Math.abs(b.u) < OFFICE_PORTAL_HALF_W - 0.5, 'uplink stays inside the portal opening');
+      }
+    }
+    for (const p of route) assert.ok(p.y >= 5.5, `uplink stays overhead, got y=${p.y}`);
+    const end = route[route.length - 1];
+    const r = Math.hypot(end.x, end.z);
+    assert.ok(r > 2.95 && r < 3.6, `uplink ends at the router crown collar, r=${r.toFixed(2)}`);
+    assert.ok(end.y > UPLINK_TERM_Y - 0.17 && end.y < UPLINK_TERM_Y + 0.16, 'uplink ends inside the termination box');
   }
 });

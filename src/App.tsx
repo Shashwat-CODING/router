@@ -15,6 +15,13 @@ import { CacheLayer } from './engine/data/CacheLayer';
 import { DatabaseLayer } from './engine/data/DatabaseLayer';
 import { MainOffice, OfficeSnapshot } from './engine/data/MainOffice';
 import { DummyRecordsDataSource } from './engine/data/RecordsDataSource';
+import {
+  KOUZU_METRICS_BASE_URL,
+  KouzuMetricsClient,
+  metricsToCacheStats,
+  metricsToDatabaseStats,
+  metricsToDbPayload,
+} from './engine/data/KouzuMetrics';
 import { DbTelemetryEngine } from './engine/DbTelemetryEngine';
 import { HandGestureController } from './engine/HandGestureController';
 import { RouterSimulation } from './engine/RouterSimulation';
@@ -227,6 +234,21 @@ export default function App() {
       setWebglError(true);
     }
 
+    // Real-time aggregate metrics (data.kouzu.in): PostgreSQL -> DB vault, server cache +
+    // DB counters -> Main Office main server & cache screens. WebSocket push, REST fallback.
+    const metrics = new KouzuMetricsClient();
+    const unsubMetrics = metrics.onSnapshot((snap, prev) => {
+      dbEngine.ingestLiveMetrics(metricsToDbPayload(snap, prev), KOUZU_METRICS_BASE_URL);
+      office.setLiveMetrics(metricsToCacheStats(snap), metricsToDatabaseStats(snap));
+    });
+    const unsubMetricsStatus = metrics.onStatus((status) => {
+      if (status === 'offline') {
+        dbEngine.markLiveMetricsDown('data.kouzu.in metrics unreachable - showing simulated values.');
+        office.setLiveMetrics(null, null);
+      }
+    });
+    metrics.start();
+
     // Immediate UI sync whenever live Swarm cluster topology changes (e.g. initial snapshot)
     const unsubTopology = sim.onTopologyChange((liveNodes) => {
       setNodes(liveNodes.map((n) => ({ ...n })));
@@ -354,6 +376,9 @@ export default function App() {
       unsubTopology();
       unsubDb();
       unsubOffice();
+      unsubMetrics();
+      unsubMetricsStatus();
+      metrics.stop();
       window.clearInterval(uiTimer);
       window.clearInterval(officeTimer);
       if (clickFlashTimerRef.current) window.clearTimeout(clickFlashTimerRef.current);

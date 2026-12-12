@@ -85,6 +85,9 @@ export class MainOffice {
   private staff: OfficeStaff[];
   private activity: OfficeActivity[] = [];
   private routerProfile: RouterDeviceProfile | null = null;
+  /** Real counters from data.kouzu.in; when set they replace the local cache/DB stats. */
+  private liveCacheStats: Partial<CacheStats> | null = null;
+  private liveDbStats: Partial<DatabaseStats> | null = null;
 
   private activitySeq = 0;
   private notFoundCount = 0;
@@ -214,8 +217,8 @@ export class MainOffice {
     return {
       staff: this.staff.map((s) => ({ ...s })),
       activity: this.activity.map((a) => ({ ...a })),
-      cacheStats: this.cache.stats(),
-      dbStats: this.db.stats(),
+      cacheStats: { ...this.cache.stats(), ...(this.liveCacheStats ?? {}) },
+      dbStats: { ...this.db.stats(), ...(this.liveDbStats ?? {}) },
       cacheEntries: this.cache.entries(),
       routerProfile: this.routerProfile
         ? {
@@ -227,6 +230,21 @@ export class MainOffice {
       cacheServedCount: this.cacheServedCount,
       dbServedCount: this.dbServedCount,
     };
+  }
+
+  /**
+   * Feed real server metrics (data.kouzu.in) into the office snapshot, or pass nulls to
+   * go back to the local cache/DB layer counters.
+   */
+  public setLiveMetrics(cache: Partial<CacheStats> | null, db: Partial<DatabaseStats> | null) {
+    this.liveCacheStats = cache;
+    this.liveDbStats = db;
+    if (!this.disposed) this.emit();
+  }
+
+  /** True while real metrics are driving the cache/DB stats. */
+  public get hasLiveMetrics(): boolean {
+    return this.liveCacheStats !== null;
   }
 
   /** Remaining TTL of a cache key in ms (0 when absent). */

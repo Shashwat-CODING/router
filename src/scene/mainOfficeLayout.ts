@@ -15,7 +15,7 @@
  * and mapped to world space via {@link officeToWorld}.
  */
 
-import { BUNKER_RADIUS } from './bunkerArchitecture';
+import { BUNKER_CEILING_Y, BUNKER_RADIUS } from './bunkerArchitecture';
 import {
   DBA_DESK_Z,
   HALLWAY_END_Z,
@@ -346,26 +346,48 @@ export function pointInsideOffice(u: number, v: number, margin = 0): boolean {
 // STRUCTURED PHYSICAL OPTICAL DATA CONDUITS (world coordinates)
 // ---------------------------------------------------------------------------
 
+/** Office-local u of the uplink tray (portal centreline, clear of the south wall riser). */
+export const UPLINK_TRAY_U = 0;
+/** Height of the high uplink tray leaving the server crown collar. */
+export const UPLINK_HIGH_Y = 9.6;
+/** Height of the low uplink tray: passes under the 7.0m portal header into the Main Hall. */
+export const UPLINK_LOW_Y = 6.55;
+/** Office-local v of the vertical riser trunking just inside the portal. */
+export const UPLINK_RISER_V = 2.2;
+/** Office-local v of the egress manifold on the server's crown collar (south side). */
+export const UPLINK_EGRESS_V = MAIN_SERVER_CORE.v - 4.05;
+/** The Main Hall router stands at the world origin, which is this office-local v (u = 0). */
+export const ROUTER_OFFICE_V = -OCTAGON_APOTHEM;
+/** Termination box on the router crown collar, 3.25m from the router axis, facing the office. */
+export const UPLINK_TERM_V = ROUTER_OFFICE_V + 3.25;
+export const UPLINK_TERM_Y = 6.98;
+/** Main Hall ceiling height, for the uplink tray hanger rods on the hall side. */
+export const HALL_CEILING_Y = BUNKER_CEILING_Y;
+
 /**
  * Conduit 1 (TOP / SWARM UPLINK):
+ * Fully supported: crown egress manifold -> high tray -> riser trunking -> low tray under
+ * the portal header -> termination box on the Main Hall router's crown collar.
  * Connects the towering 10.6m Key Master Server's crown collar gracefully downward through
  * the 7.0m portal header and up into the supporting Main Hall Swarm Router (0, y, 0).
  */
-export function buildSwarmUplinkConduitPoints(uOffset = 0, yOffset = 0): Vec3Tuple[] {
-  const c0 = officeToWorld(MAIN_SERVER_CORE.u + uOffset * 0.9, MAIN_SERVER_CORE.v);
-  const c1 = officeToWorld(MAIN_SERVER_CORE.u * 0.5 + uOffset * 0.9, 10.4);
-  const c2 = officeToWorld(uOffset, 2.2);
-  const c3 = officeToWorld(uOffset, -3.2);
-  const c4 = officeToWorld(uOffset * 0.7, -11.5);
-  return [
-    { x: c0.x, y: MAIN_SERVER_CORE.height - 0.35, z: c0.z },
-    { x: c0.x, y: 11.4 + yOffset, z: c0.z },
-    { x: c1.x, y: 8.6 + yOffset, z: c1.z },
-    { x: c2.x, y: 6.55 + yOffset, z: c2.z },
-    { x: c3.x, y: 7.45 + yOffset, z: c3.z },
-    { x: c4.x, y: 9.2 + yOffset, z: c4.z },
-    { x: uOffset * 0.45, y: 9.1 + yOffset * 0.4, z: uOffset * 0.45 },
-  ];
+export function buildSwarmUplinkConduitPoints(lane = 0): Vec3Tuple[] {
+  const u = UPLINK_TRAY_U + lane;
+  const pts: Vec3Tuple[] = [];
+  const push = (pu: number, y: number, pv: number) => {
+    const w = officeToWorld(pu, pv);
+    pts.push({ x: w.x, y, z: w.z });
+  };
+  // 1. Out of the egress manifold on the server's crown collar, south along the high tray.
+  push(u, UPLINK_HIGH_Y, UPLINK_EGRESS_V);
+  push(u, UPLINK_HIGH_Y, UPLINK_RISER_V);
+  // 2. Down inside the riser trunking to just under the portal header.
+  push(u, UPLINK_LOW_Y, UPLINK_RISER_V);
+  // 3. Through the portal opening and across the Main Hall on the hung uplink tray.
+  push(u, UPLINK_LOW_Y, UPLINK_TERM_V);
+  // 4. Short vertical rise into the termination box bolted to the router's crown collar.
+  push(u, UPLINK_TERM_Y - 0.12, UPLINK_TERM_V);
+  return pts;
 }
 
 /**

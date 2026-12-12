@@ -43,6 +43,15 @@ import {
   CACHE_BAY,
   CACHE_DOOR_V,
   CACHE_SPUR_Y,
+  HALL_CEILING_Y,
+  UPLINK_EGRESS_V,
+  UPLINK_HIGH_Y,
+  UPLINK_LOW_Y,
+  UPLINK_RISER_V,
+  UPLINK_TERM_V,
+  UPLINK_TERM_Y,
+  UPLINK_TRAY_U,
+  ROUTER_OFFICE_V,
   TRAY_RING_CORNERS,
   TRAY_WIDTH,
   TRAY_Y,
@@ -1976,7 +1985,8 @@ export function buildMainOffice(
     vB: number,
     y: number,
     width = TRAY_WIDTH,
-    withHangers = true
+    withHangers = true,
+    ceilingY = OFFICE_CEILING_Y
   ) => {
     const du = uB - uA;
     const dv = vB - vA;
@@ -2005,7 +2015,7 @@ export function buildMainOffice(
       const t = s / steps;
       const hu = uA + du * t;
       const hv = vA + dv * t;
-      const rodH = OFFICE_CEILING_Y - 0.3 - y;
+      const rodH = ceilingY - 0.3 - y;
       if (rodH <= 0.1) continue;
       for (const sx of [-1, 1]) {
         const rodU = hu + Math.cos(runYaw) * sx * (width / 2 - 0.04);
@@ -2467,13 +2477,40 @@ export function buildMainOffice(
     }
   }
 
-  // --- 4E. 10 Parallel Swarm Uplink Armored Trunks (OMEGA-PRIME -> Supporting AEGIS-00 Swarm Router) ---
+  // --- 4E. 10 Swarm Uplink Armored Trunks (OMEGA-PRIME -> Main Hall AEGIS-00 Router crown box) ---
+  //     Fully contained: crown egress manifold -> high tray -> riser trunking -> low tray under
+  //     the portal header and across the hall -> termination box on the router's crown collar.
+  {
+    const U = UPLINK_TRAY_U;
+    // Egress manifold bolted to the outer face of the server's crown collar ring.
+    placeBox(1.0, 0.36, 0.5, U, UPLINK_HIGH_Y, UPLINK_EGRESS_V - 0.1, obsidianMat);
+    placeBox(1.06, 0.05, 0.56, U, UPLINK_HIGH_Y + 0.2, UPLINK_EGRESS_V - 0.1, brushedGoldMat);
+    // High tray inside the office.
+    buildTrayRun(U, UPLINK_EGRESS_V - 0.3, U, UPLINK_RISER_V, UPLINK_HIGH_Y - 0.09, 0.8);
+    // Riser trunking enclosing the drop from the high tray to the low tray.
+    const riserH = UPLINK_HIGH_Y - UPLINK_LOW_Y + 0.5;
+    const riserY = (UPLINK_HIGH_Y + UPLINK_LOW_Y) / 2;
+    placeBox(1.0, riserH, 0.56, U, riserY, UPLINK_RISER_V, obsidianMat, 0, true, true);
+    placeBox(0.76, riserH - 0.3, 0.06, U, riserY, UPLINK_RISER_V - 0.3, brushedGoldMat);
+    for (let s = 0; s < 3; s++) {
+      placeBox(1.08, 0.1, 0.64, U, UPLINK_LOW_Y + 0.2 + (s + 0.5) * ((riserH - 0.4) / 3), UPLINK_RISER_V, satinBrassMat);
+    }
+    // Low tray: office side (office ceiling) and hall side (hall ceiling hangers).
+    buildTrayRun(U, UPLINK_RISER_V, U, 0, UPLINK_LOW_Y - 0.09, 0.8);
+    buildTrayRun(U, -0.6, U, UPLINK_TERM_V, UPLINK_LOW_Y - 0.09, 0.8, true, HALL_CEILING_Y);
+    // Portal sleeve where the tray passes under the header.
+    placeBox(1.1, 0.36, 1.2, U, UPLINK_LOW_Y + 0.06, -0.1, darkSteelMat);
+    // Termination box on the router's crown collar + mounting plate + lit gland row.
+    placeBox(1.0, 0.32, 0.6, U, UPLINK_TERM_Y, UPLINK_TERM_V, obsidianMat, 0, true);
+    placeBox(1.08, 0.05, 0.66, U, UPLINK_TERM_Y + 0.18, UPLINK_TERM_V, brushedGoldMat);
+    placeBox(1.1, 0.5, 0.08, U, UPLINK_TERM_Y, ROUTER_OFFICE_V + 2.95, darkSteelMat);
+    for (let g = 0; g < 5; g++) {
+      placeBox(0.08, 0.06, 0.03, U - 0.32 + g * 0.16, UPLINK_TERM_Y + 0.04, UPLINK_TERM_V + 0.31, coreCyanGlowMat);
+    }
+  }
   const swarmCurves: THREE.CatmullRomCurve3[] = [];
   for (let i = 0; i < 10; i++) {
-    const uOff = (i - 4.5) * 0.26;
-    const yOff = (i % 2 === 0 ? 1 : -1) * 0.14;
-    const raw = buildSwarmUplinkConduitPoints(uOff, yOff);
-    const curve = new THREE.CatmullRomCurve3(raw.map((p) => new THREE.Vector3(p.x, p.y, p.z)));
+    const curve = routeCurve(buildSwarmUplinkConduitPoints((i - 4.5) * 0.06));
     swarmCurves.push(curve);
     officeArmoredSpecs.push({
       curve,

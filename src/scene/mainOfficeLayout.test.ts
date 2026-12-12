@@ -155,8 +155,14 @@ test('Swarm Uplink, Direct Cache Bus, and DB Vault Trunk optical conduits connec
   const uplink = buildSwarmUplinkConduitPoints();
   assert.ok(uplink.length >= 4);
   assert.ok(conduitLength(uplink) > 30);
-  assert.ok(Math.hypot(uplink[0].x - serverTop.x, uplink[0].z - serverTop.z) < 0.25);
-  assert.ok(Math.hypot(uplink[uplink.length - 1].x, uplink[uplink.length - 1].z) < 0.01);
+  assert.ok(
+    Math.abs(Math.hypot(uplink[0].x - serverTop.x, uplink[0].z - serverTop.z) - 4.05) < 0.3,
+    'uplink leaves the egress manifold on the server crown collar'
+  );
+  assert.ok(
+    Math.abs(Math.hypot(uplink[uplink.length - 1].x, uplink[uplink.length - 1].z) - 3.25) < 0.05,
+    'uplink ends in the termination box on the router crown collar'
+  );
   for (const pt of uplink) {
     assert.ok(pt.y >= 5.5, `Swarm Uplink must stay safely overhead, got y=${pt.y}`);
   }

@@ -470,6 +470,28 @@ export class DbTelemetryEngine {
     this.notify();
   }
 
+  /**
+   * Apply one real PostgreSQL snapshot from the data.kouzu.in metrics feed. While these
+   * arrive the vault shows real numbers and the local simulation is paused (see step()).
+   * A user-configured custom adapter takes priority and is never overridden.
+   */
+  public ingestLiveMetrics(payload: ExternalDbPayload, sourceUrl: string) {
+    if (this.disposed || this.config.mode !== 'sim') return;
+    this.summary.connectionStatus = 'live';
+    this.summary.endpointUrl = sourceUrl;
+    this.summary.lastError = null;
+    this.ingestExternalPayload(payload);
+  }
+
+  /** The real metrics feed is unreachable: fall back to simulated values, and say so. */
+  public markLiveMetricsDown(reason: string) {
+    if (this.disposed || this.config.mode !== 'sim') return;
+    if (this.summary.connectionStatus === 'error' && this.summary.lastError === reason) return;
+    this.summary.connectionStatus = 'error';
+    this.summary.lastError = reason;
+    this.notify();
+  }
+
   private pushQueryEntry(entry: Omit<DbQueryLogEntry, 'id' | 'timestamp'>) {
     this.seqCounter += 1;
     this.queries.unshift({
